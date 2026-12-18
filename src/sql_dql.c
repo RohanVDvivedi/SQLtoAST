@@ -376,6 +376,7 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 		}
 		case SET_OPERATION :
 		{
+			snprintf_dstring(str_p, "( ");
 			snprintf_dstring(str_p, "(");snprint_dql(str_p, dql->set_operation.left);snprintf_dstring(str_p, ")");
 			switch(dql->set_operation.op_type)
 			{
@@ -409,6 +410,7 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 				}
 			}
 			snprintf_dstring(str_p, " (");snprint_dql(str_p, dql->set_operation.right);snprintf_dstring(str_p, ")");
+			snprintf_dstring(str_p, " )");
 			break;
 		}
 	}
