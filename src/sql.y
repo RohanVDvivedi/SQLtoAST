@@ -713,7 +713,7 @@ dql_query :
 					{YYABORT;}
 				}
 				$$ = $1;
-				if(!is_empty_arraylist(&($2)) $$->ordered_by = $2;
+				if(!is_empty_arraylist(&($2))) $$->ordered_by = $2;
 				if($3 != NULL) $$->offset_expr = $3;
 				if($4 != NULL) $$->limit_expr = $4;
 			}
