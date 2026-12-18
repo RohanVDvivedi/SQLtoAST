@@ -99,6 +99,7 @@ void delete_table_element(sql_table_element* te_p);
 
 /* DQL query */
 %type <dql_query> dql_query
+%type <dql_query> dql_query_body
 
 /* SELECT query */
 %type <dql_query> select_query
@@ -702,13 +703,29 @@ delete_query :
 			| DELETE FROM IDENTIFIER where_clause RETURNING projection_list 	{$$ = new_dml(DELETE_QUERY); $$->delete_query.table_name = $3; $$->delete_query.where_expr = $4; $$->returning_projections = $6;}
 
 dql_query :
-			select_query 										{$$ = $1;}
-			| values_query 										{$$ = $1;}
-			| OPEN_BRACKET dql_query CLOSE_BRACKET				{$$ = $2;}
+			dql_query_body order_by_clause offset_clause limit_clause {
+				if((!is_empty_arraylist(&($2)) && !is_empty_arraylist(&($1->ordered_by))) || ($3 != NULL && $1->offset_expr != NULL) || ($4 != NULL && $1->limit_expr != NULL))
+				{
+					if(!is_empty_arraylist(&($2))) delete_all_and_deinitialize_arraylist_1d(&($2), (void(*)(void*))delete_order_by);
+					if($3 != NULL) delete_sql_expr($3);
+					if($4 != NULL) delete_sql_expr($4);
+					delete_dql($1);
+					{YYABORT;}
+				}
+				$$ = $1;
+				$$->ordered_by = $2;
+				$$->offset_expr = $3;
+				$$->limit_expr = $4;
+			}
 			| WITH recursive_opt cte_list dql_query 			{$4->with_ctes = $3; $4->with_recursive_ctes = $2; $$ = $4;}
-			| dql_query INTERSECT set_op_mod dql_query 			{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_INTERSECT; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
-			| dql_query UNION set_op_mod dql_query				{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_UNION; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
-			| dql_query EXCEPT set_op_mod dql_query				{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_EXCEPT; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
+
+dql_query_body :
+			dql_query_body UNION set_op_mod dql_query_body			{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_UNION; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
+			| dql_query_body EXCEPT set_op_mod dql_query_body		{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_EXCEPT; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
+			| dql_query_body INTERSECT set_op_mod dql_query_body	{$$ = new_dql(SET_OPERATION); $$->set_operation.op_type = SQL_SET_INTERSECT; $$->set_operation.op_mod = $3; $$->set_operation.left = $1; $$->set_operation.right = $4;}
+			| select_query 											{$$ = $1;}
+			| values_query 											{$$ = $1;}
+			| OPEN_BRACKET dql_query CLOSE_BRACKET					{$$ = $2;}
 
 values_query :
 			VALUES values_rows_list 					{$$ = new_dql(VALUES_QUERY); $$->values_query.values = $2;}
@@ -723,7 +740,7 @@ set_op_mod :
 			| DISTINCT 		{$$ = SQL_RESULT_SET_DISTINCT;}
 
 select_query :
-			SELECT projection_all_or_distinct projection_list FROM rel_input join_clauses where_clause group_by_clause having_clause order_by_clause offset_clause limit_clause {
+			SELECT projection_all_or_distinct projection_list FROM rel_input join_clauses where_clause group_by_clause having_clause {
 				$$ = new_dql(SELECT_QUERY);
 				$$->select_query.projection_mode = $2;
 				$$->select_query.projections = $3;
@@ -733,9 +750,6 @@ select_query :
 				$$->select_query.where_expr = $7;
 				$$->select_query.group_by = $8;
 				$$->select_query.having_expr = $9;
-				$$->select_query.ordered_by = $10;
-				$$->select_query.offset_expr = $11;
-				$$->select_query.limit_expr = $12;
 			}
 			| SELECT projection_all_or_distinct projection_list {
 				$$ = new_dql(SELECT_QUERY);
