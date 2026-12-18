@@ -249,3 +249,7 @@ WITH a (id, name) AS (SELECT id, name FROM users WHERE active = true), b (user_i
 with recursive x as select * from t, y as select r,s,t from s select a, b from z union select rohan, dvivedi
 with x as select * from t, y as select r,s,t from s select a, b from z union select rohan, dvivedi
 select a,b,c,?1,?2 from t join r on t.id = ?a and t.r_id = r.id where t.j between ?_ab123 and ?123a_
+select x union select y intersect select z order by a offset b limit c
+select x union select y from g order by a offset b limit c intersect select z
+select x union select y intersect (select z from t order by a offset b limit c) order by a offset b limit c
+(select x from h order by k) union select y intersect (select z from t order by a offset b limit c) order by a offset b limit c
