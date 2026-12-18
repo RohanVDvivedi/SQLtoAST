@@ -713,9 +713,9 @@ dql_query :
 					{YYABORT;}
 				}
 				$$ = $1;
-				$$->ordered_by = $2;
-				$$->offset_expr = $3;
-				$$->limit_expr = $4;
+				if(!is_empty_arraylist(&($2)) $$->ordered_by = $2;
+				if($3 != NULL) $$->offset_expr = $3;
+				if($4 != NULL) $$->limit_expr = $4;
 			}
 			| WITH recursive_opt cte_list dql_query 			{$4->with_ctes = $3; $4->with_recursive_ctes = $2; $$ = $4;}
 
