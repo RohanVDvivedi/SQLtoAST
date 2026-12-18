@@ -187,9 +187,11 @@ enum logical_plan_error
 	LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH = -6,
 };
 
-// sql must be DQL or DML
-// returns a tree or a DAG of logical operator nodes
+// returns a tree of logical operator nodes
 // error == 0, implies success
+logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error);
+
+// sql must be DQL
 logical_operator* get_logical_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error);
 
 void delete_logical_plan(logical_operator* root);

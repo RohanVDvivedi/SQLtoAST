@@ -8,6 +8,7 @@
 	FROM
 	JOIN
 	WHERE
+	PROJECTION (partial un aggregated)
 	GROUP BY / AGGREGATION
 	HAVING
 	PROJECTION (SELECT)
@@ -46,7 +47,6 @@ static expression_breaker_result break_expressions(const sql_expression* expr, s
 static void deinitialize_expression_breaker_result(expression_breaker_result* res);
 
 static logical_operator* get_logical_plan_for_relation_input(const relation_input* ri_p, schema_query_interface* sqi, logical_plan_error* error);
-static logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error);
 
 static logical_operator* get_logical_plan_for_relation_input(const relation_input* ri_p, schema_query_interface* sqi, logical_plan_error* error)
 {
@@ -82,7 +82,7 @@ static logical_operator* get_logical_plan_for_relation_input(const relation_inpu
 	return NULL;
 }
 
-static logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error)
+logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error)
 {
 	switch(dql->type)
 	{
@@ -281,12 +281,6 @@ static logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_que
 
 			// projection after aggregation operator
 
-			// order by
-
-			// offset
-
-			// limit
-
 			return result;
 		}
 		default :
@@ -295,6 +289,12 @@ static logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_que
 			return NULL;
 		}
 	}
+
+	// order by
+
+	// offset
+
+	// limit
 
 	(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
 	return NULL;
@@ -307,11 +307,6 @@ logical_operator* get_logical_plan_for_sql(const sql* sql, schema_query_interfac
 	{
 		case DQL :
 			return get_logical_plan_for_dql(sql->dql_query, sqi, error);
-		case DML : // HANDLED LATER
-		{
-			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
-			return NULL;
-		}
 		default :
 		{
 			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
