@@ -146,15 +146,6 @@ struct sql_select
 
 	// having clause
 	sql_expression* having_expr;
-
-	// order by clauses (each struct is order_by)
-	arraylist ordered_by;
-
-	// offset clause
-	sql_expression* offset_expr;
-
-	// limit clause
-	sql_expression* limit_expr;
 };
 
 typedef struct sql_values sql_values;
@@ -195,6 +186,15 @@ struct sql_dql
 			sql_dql* right;
 		} set_operation;
 	};
+
+	// order by clauses (each struct is order_by)
+	arraylist ordered_by;
+
+	// offset clause
+	sql_expression* offset_expr;
+
+	// limit clause
+	sql_expression* limit_expr;
 
 	// pointers owned by the planner and query executor
 	// not managed by this file

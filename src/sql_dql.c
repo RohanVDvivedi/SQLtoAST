@@ -30,9 +30,6 @@ sql_dql* new_dql(sql_dql_type type)
 			dql->select_query.where_expr = NULL;
 			initialize_arraylist(&(dql->select_query.group_by), 0);
 			dql->select_query.having_expr = NULL;
-			initialize_arraylist(&(dql->select_query.ordered_by), 0);
-			dql->select_query.offset_expr = NULL;
-			dql->select_query.limit_expr = NULL;
 
 			break;
 		}
@@ -48,6 +45,10 @@ sql_dql* new_dql(sql_dql_type type)
 			break;
 		}
 	}
+
+	initialize_arraylist(&(dql->ordered_by), 0);
+	dql->offset_expr = NULL;
+	dql->limit_expr = NULL;
 
 	return dql;
 }
@@ -130,21 +131,6 @@ void flatten_exprs_dql(sql_dql* dql)
 			if(dql->select_query.having_expr)
 				dql->select_query.having_expr = flatten_similar_associative_operators_in_sql_expression(dql->select_query.having_expr);
 
-			if(get_element_count_arraylist(&(dql->select_query.ordered_by)) > 0)
-			{
-				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.ordered_by)); i++)
-				{
-					order_by* o = (order_by*) get_from_front_of_arraylist(&(dql->select_query.ordered_by), i);
-					o->ordering_expr = flatten_similar_associative_operators_in_sql_expression(o->ordering_expr);
-				}
-			}
-
-			if(dql->select_query.offset_expr)
-				dql->select_query.offset_expr = flatten_similar_associative_operators_in_sql_expression(dql->select_query.offset_expr);
-
-			if(dql->select_query.limit_expr)
-				dql->select_query.limit_expr = flatten_similar_associative_operators_in_sql_expression(dql->select_query.limit_expr);
-
 			break;
 		}
 		case VALUES_QUERY :
@@ -171,6 +157,21 @@ void flatten_exprs_dql(sql_dql* dql)
 			break;
 		}
 	}
+
+	if(get_element_count_arraylist(&(dql->ordered_by)) > 0)
+	{
+		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
+		{
+			order_by* o = (order_by*) get_from_front_of_arraylist(&(dql->ordered_by), i);
+			o->ordering_expr = flatten_similar_associative_operators_in_sql_expression(o->ordering_expr);
+		}
+	}
+
+	if(dql->offset_expr)
+		dql->offset_expr = flatten_similar_associative_operators_in_sql_expression(dql->offset_expr);
+
+	if(dql->limit_expr)
+		dql->limit_expr = flatten_similar_associative_operators_in_sql_expression(dql->limit_expr);
 }
 
 static void snprint_relation_input(dstring* str_p, const relation_input* ri_p)
@@ -348,34 +349,6 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 				snprintf_dstring(str_p, ")");
 			}
 
-			if(get_element_count_arraylist(&(dql->select_query.ordered_by)) > 0)
-			{
-				snprintf_dstring(str_p, " ORDER BY ");
-				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.ordered_by)); i++)
-				{
-					if(i != 0)
-						snprintf_dstring(str_p, ",");
-					const order_by* o = get_from_front_of_arraylist(&(dql->select_query.ordered_by), i);
-					snprintf_dstring(str_p, "(");
-					snprint_sql_expr(str_p, o->ordering_expr);
-					snprintf_dstring(str_p, ") %s", ((o->dir == ORDER_BY_ASC) ? "ASC" : "DESC"));
-				}
-			}
-
-			if(dql->select_query.offset_expr)
-			{
-				snprintf_dstring(str_p, " OFFSET (");
-				snprint_sql_expr(str_p, dql->select_query.offset_expr);
-				snprintf_dstring(str_p, ")");
-			}
-
-			if(dql->select_query.limit_expr)
-			{
-				snprintf_dstring(str_p, " LIMIT (");
-				snprint_sql_expr(str_p, dql->select_query.limit_expr);
-				snprintf_dstring(str_p, ")");
-			}
-
 			break;
 		}
 		case VALUES_QUERY :
@@ -438,6 +411,34 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 			snprintf_dstring(str_p, " (");snprint_dql(str_p, dql->set_operation.right);snprintf_dstring(str_p, ")");
 			break;
 		}
+	}
+
+	if(get_element_count_arraylist(&(dql->ordered_by)) > 0)
+	{
+		snprintf_dstring(str_p, " ORDER BY ");
+		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
+		{
+			if(i != 0)
+				snprintf_dstring(str_p, ",");
+			const order_by* o = get_from_front_of_arraylist(&(dql->ordered_by), i);
+			snprintf_dstring(str_p, "(");
+			snprint_sql_expr(str_p, o->ordering_expr);
+			snprintf_dstring(str_p, ") %s", ((o->dir == ORDER_BY_ASC) ? "ASC" : "DESC"));
+		}
+	}
+
+	if(dql->offset_expr)
+	{
+		snprintf_dstring(str_p, " OFFSET (");
+		snprint_sql_expr(str_p, dql->offset_expr);
+		snprintf_dstring(str_p, ")");
+	}
+
+	if(dql->limit_expr)
+	{
+		snprintf_dstring(str_p, " LIMIT (");
+		snprint_sql_expr(str_p, dql->limit_expr);
+		snprintf_dstring(str_p, ")");
 	}
 
 	if(get_element_count_arraylist(&(dql->with_ctes)) > 0)
@@ -594,26 +595,6 @@ int are_equal_dql(const sql_dql* dql1, const sql_dql* dql2)
 			if(!are_equal_sql_expr(dql1->select_query.having_expr, dql2->select_query.having_expr))
 				return 0;
 
-			{
-				if(get_element_count_arraylist(&(dql1->select_query.ordered_by)) != get_element_count_arraylist(&(dql2->select_query.ordered_by)))
-					return 0;
-				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql1->select_query.ordered_by)); i++)
-				{
-					const order_by* o1 = get_from_front_of_arraylist(&(dql1->select_query.ordered_by), i);
-					const order_by* o2 = get_from_front_of_arraylist(&(dql2->select_query.ordered_by), i);
-					if(o1->dir != o2->dir)
-						return 0;
-					if(!are_equal_sql_expr(o1->ordering_expr, o2->ordering_expr))
-						return 0;
-				}
-			}
-
-			if(!are_equal_sql_expr(dql1->select_query.offset_expr, dql2->select_query.offset_expr))
-				return 0;
-
-			if(!are_equal_sql_expr(dql1->select_query.limit_expr, dql2->select_query.limit_expr))
-				return 0;
-
 			break;
 		}
 		case VALUES_QUERY :
@@ -645,6 +626,26 @@ int are_equal_dql(const sql_dql* dql1, const sql_dql* dql2)
 			break;
 		}
 	}
+
+	{
+		if(get_element_count_arraylist(&(dql1->ordered_by)) != get_element_count_arraylist(&(dql2->ordered_by)))
+			return 0;
+		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql1->ordered_by)); i++)
+		{
+			const order_by* o1 = get_from_front_of_arraylist(&(dql1->ordered_by), i);
+			const order_by* o2 = get_from_front_of_arraylist(&(dql2->ordered_by), i);
+			if(o1->dir != o2->dir)
+				return 0;
+			if(!are_equal_sql_expr(o1->ordering_expr, o2->ordering_expr))
+				return 0;
+		}
+	}
+
+	if(!are_equal_sql_expr(dql1->offset_expr, dql2->offset_expr))
+		return 0;
+
+	if(!are_equal_sql_expr(dql1->limit_expr, dql2->limit_expr))
+		return 0;
 
 	return 1;
 }
@@ -744,14 +745,6 @@ void delete_dql(sql_dql* dql)
 			if(dql->select_query.having_expr)
 				delete_sql_expr(dql->select_query.having_expr);
 
-			delete_all_and_deinitialize_arraylist_1d(&(dql->select_query.ordered_by), (void(*)(void*))delete_order_by);
-
-			if(dql->select_query.offset_expr)
-				delete_sql_expr(dql->select_query.offset_expr);
-
-			if(dql->select_query.limit_expr)
-				delete_sql_expr(dql->select_query.limit_expr);
-
 			break;
 		}
 		case VALUES_QUERY :
@@ -766,6 +759,14 @@ void delete_dql(sql_dql* dql)
 			break;
 		}
 	}
+
+	delete_all_and_deinitialize_arraylist_1d(&(dql->ordered_by), (void(*)(void*))delete_order_by);
+
+	if(dql->offset_expr)
+		delete_sql_expr(dql->offset_expr);
+
+	if(dql->limit_expr)
+		delete_sql_expr(dql->limit_expr);
 
 	free(dql);
 }
