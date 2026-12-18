@@ -10,14 +10,12 @@
 	WHERE
 	GROUP BY / AGGREGATION
 	HAVING
-	PROJECTION
+	PROJECTION (SELECT)
 	DISTINCT
 	UNION/INTERSECT/EXCEPT
 	ORDER BY
 	OFFSET
 	LIMIT
-	INSERT/DELETE - if DML
-	PROJECTION if returning is present -> can be input to some other query
 */
 
 #include<sqltoast/sql_expression_iter.h>

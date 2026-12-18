@@ -62,10 +62,6 @@ enum logical_operator_type
 	// output control operators
 	OFFSET_LOGI_OP,
 	LIMIT_LOGI_OP,
-
-	// data modification operators
-	INSERT_LOGI_OP,
-	DELETE_LOGI_OP,
 };
 
 typedef struct logical_operator logical_operator;
@@ -160,14 +156,6 @@ struct output_control_op_info
 	uint64_t count;
 };
 
-typedef struct data_mod_op_info data_mod_op_info;
-struct data_mod_op_info
-{
-	logical_operator* input_operator;
-
-	void* table_handle;
-};
-
 typedef struct logical_operator logical_operator;
 struct logical_operator
 {
@@ -184,7 +172,6 @@ struct logical_operator
 		join_info join_info;								// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP
 		set_op_info set_op_info;							// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
 		output_control_op_info output_control_op_info;		// type = OFFSET_LOGI_OP LIMIT_LOGI_OP
-		data_mod_op_info data_mod_op_info;					// type = INSERT_LOGI_OP DELETE_LOGI_OP
 	};
 };
 
