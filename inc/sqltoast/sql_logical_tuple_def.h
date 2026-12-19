@@ -4,6 +4,7 @@
 #include<cutlery/arraylist.h>
 #include<cutlery/hashmap.h>
 #include<cutlery/bst.h>
+#include<cutlery/dstring.h>
 
 typedef struct logical_tuple_def logical_tuple_def;
 struct logical_tuple_def
