@@ -1,5 +1,7 @@
 #include<sqltoast/sql_logical_tuple_def.h>
 
+#include<cutlery/cutlery_math.h>
+
 #include<stdlib.h>
 
 static cy_uint hash_attr_def_by_name(const void* lad_vp)
@@ -55,10 +57,79 @@ int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logic
 	return lad_p == get_attr_def_by_id_from_logical_tuple_def(ltd_p, lad_p->position_index);
 }
 
-logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, const dstring* name);
+logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, const dstring* name)
+{
+	logical_attr_def* lad_p = malloc(sizeof(logical_attr_def));
 
-int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p);
+	lad_p->position_index = get_attrs_count_in_logical_tuple_def(ltd_p);
 
-int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p, cy_uint new_position_index);
+	if(!init_copy_dstring(&(lad_p->name), name))
+		exit(-1);
 
-void delete_logical_tuple_def(logical_tuple_def* ltd_p);
+	initialize_bstnode(&(lad_p->embed_node_by_name));
+
+	if(is_full_arraylist(&(ltd_p->attr_defs_by_pos_id)) && !expand_arraylist(&(ltd_p->attr_defs_by_pos_id)))
+		exit(-1);
+	push_back_to_arraylist(&(ltd_p->attr_defs_by_pos_id), lad_p);
+
+	if(get_bucket_count_hashmap(&(ltd_p->attr_defs_by_name)) * 1.5 < get_element_count_hashmap(&(ltd_p->attr_defs_by_name)))
+		expand_hashmap(&(ltd_p->attr_defs_by_name), 1.7);
+	insert_in_hashmap(&(ltd_p->attr_defs_by_name), lad_p);
+
+	return lad_p;
+}
+
+int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p)
+{
+	if(!exists_attr_in_logical_tuple_def(ltd_p, lad_p))
+		return 0;
+
+	cy_uint old_position_index = lad_p->position_index;
+
+	remove_from_hashmap(&(ltd_p->attr_defs_by_name), lad_p);
+
+	for(cy_uint i = old_position_index; i < get_element_count_arraylist(&(ltd_p->attr_defs_by_pos_id)); i++)
+		set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i + 1), i);
+	pop_back_from_arraylist(&(ltd_p->attr_defs_by_pos_id));
+
+	deinit_dstring(&(lad_p->name));
+	free(lad_p);
+
+	return 1;
+}
+
+int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p, cy_uint new_position_index)
+{
+	if(!exists_attr_in_logical_tuple_def(ltd_p, lad_p))
+		return 0;
+
+	if(new_position_index >= get_attrs_count_in_logical_tuple_def(ltd_p))
+		return 0;
+
+	cy_uint old_position_index = lad_p->position_index;
+	if(old_position_index == new_position_index)
+		return 1;
+
+	swap_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), old_position_index, new_position_index);
+
+	for(cy_uint i = min(old_position_index, new_position_index); i <= max(old_position_index, new_position_index); i++)
+		((logical_attr_def*)get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i))->position_index = i;
+
+	return 1;
+}
+
+void delete_logical_tuple_def(logical_tuple_def* ltd_p)
+{
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(ltd_p->attr_defs_by_pos_id)); i++)
+	{
+		logical_attr_def* lad_p = (logical_attr_def*) get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i);
+		deinit_dstring(&(lad_p->name));
+		free(lad_p);
+	}
+
+	deinit_dstring(&(ltd_p->name));
+
+	deinitialize_arraylist(&(ltd_p->attr_defs_by_pos_id));
+
+	deinitialize_hashmap(&(ltd_p->attr_defs_by_name));
+}
