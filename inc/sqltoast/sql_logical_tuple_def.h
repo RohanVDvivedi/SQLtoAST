@@ -1,0 +1,47 @@
+#ifndef SQL_LOGICAL_TUPLE_DEF_H
+#define SQL_LOGICAL_TUPLE_DEF_H
+
+#include<cutlery/arraylist.h>
+#include<cutlery/hashmap.h>
+
+typedef struct logical_tuple_def logical_tuple_def;
+struct logical_tuple_def
+{
+	dstring tuple_type_name;
+
+	arraylist attr_defs_by_pos_id;
+
+	hashmap attr_defs_by_name;
+};
+
+typedef struct logical_attr_def logical_attr_def;
+struct logical_attr_def
+{
+	uint32_t position_index;
+
+	dstring name;
+
+	// embed node while it lives in attr_defs_by_name
+	bstnode embed_node_by_name;
+};
+
+logical_tuple_def* get_new_logical_tuple_def(uint32_t initial_capacity);
+
+logical_attr_def* get_attr_def_by_id_from_logical_tuple_def(const logical_tuple_def* ltd_p, uint32_t position_index);
+
+logical_attr_def* get_attr_def_by_name_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* name);
+
+int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logical_attr_def* lad_p);
+
+// inserts a new fresh attribute at the last position_index in this logical_tuple_def
+logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, const dstring* name);
+
+// moves all latter attributes at one lesser position_index
+int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p);
+
+// moves an existing attr to new_position_index from the current position_index, attr_defs_by_name index remains unchanged
+int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p, uint32_t new_position_index);
+
+void delete_logical_tuple_def(logical_tuple_def* ltd_p);
+
+#endif
