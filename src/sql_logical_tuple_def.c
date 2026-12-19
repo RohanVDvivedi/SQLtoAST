@@ -89,7 +89,11 @@ int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logica
 	remove_from_hashmap(&(ltd_p->attr_defs_by_name), lad_p);
 
 	for(cy_uint i = old_position_index; i < get_element_count_arraylist(&(ltd_p->attr_defs_by_pos_id)); i++)
-		set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i + 1), i);
+	{
+		logical_attr_def* t_lad_p = (logical_attr_def*) get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i + 1);
+		set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), t_lad_p, i);
+		t_lad_p->position_index = i;
+	}
 	pop_back_from_arraylist(&(ltd_p->attr_defs_by_pos_id));
 
 	deinit_dstring(&(lad_p->name));
@@ -110,10 +114,27 @@ int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, log
 	if(old_position_index == new_position_index)
 		return 1;
 
-	swap_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), old_position_index, new_position_index);
+	if(old_position_index > new_position_index)
+	{
+		for(cy_uint i = old_position_index; i > new_position_index; i--)
+		{
+			logical_attr_def* t_lad_p = (logical_attr_def*) get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i - 1);
+			set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), t_lad_p, i);
+			t_lad_p->position_index = i;
+		}
+	}
+	else
+	{
+		for(cy_uint i = old_position_index; i < new_position_index; i++)
+		{
+			logical_attr_def* t_lad_p = (logical_attr_def*) get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i + 1);
+			set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), t_lad_p, i);
+			t_lad_p->position_index = i;
+		}
+	}
 
-	for(cy_uint i = min(old_position_index, new_position_index); i <= max(old_position_index, new_position_index); i++)
-		((logical_attr_def*)get_from_front_of_arraylist(&(ltd_p->attr_defs_by_pos_id), i))->position_index = i;
+	set_from_front_in_arraylist(&(ltd_p->attr_defs_by_pos_id), lad_p, new_position_index);
+	lad_p->position_index = new_position_index;
 
 	return 1;
 }
