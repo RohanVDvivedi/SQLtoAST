@@ -8,7 +8,7 @@
 typedef struct logical_tuple_def logical_tuple_def;
 struct logical_tuple_def
 {
-	dstring tuple_type_name;
+	dstring name;
 
 	arraylist attr_defs_by_pos_id;
 
@@ -26,7 +26,7 @@ struct logical_attr_def
 	bstnode embed_node_by_name;
 };
 
-logical_tuple_def* get_new_logical_tuple_def(cy_uint initial_capacity);
+logical_tuple_def* get_new_logical_tuple_def(const dstring* name, cy_uint initial_capacity);
 
 cy_uint get_attrs_count_in_logical_tuple_def(const logical_tuple_def* ltd_p);
 
