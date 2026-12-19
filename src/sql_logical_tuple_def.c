@@ -1,8 +1,10 @@
 #include<sqltoast/sql_logical_tuple_def.h>
 
-logical_tuple_def* get_new_logical_tuple_def(uint32_t initial_capacity);
+logical_tuple_def* get_new_logical_tuple_def(cy_uint initial_capacity);
 
-logical_attr_def* get_attr_def_by_id_from_logical_tuple_def(const logical_tuple_def* ltd_p, uint32_t position_index);
+cy_uint get_attrs_count_in_logical_tuple_def(const logical_tuple_def* ltd_p);
+
+logical_attr_def* get_attr_def_by_id_from_logical_tuple_def(const logical_tuple_def* ltd_p, cy_uint position_index);
 
 logical_attr_def* get_attr_def_by_name_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* name);
 
@@ -12,6 +14,6 @@ logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd
 
 int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p);
 
-int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p, uint32_t new_position_index);
+int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p, cy_uint new_position_index);
 
 void delete_logical_tuple_def(logical_tuple_def* ltd_p);
