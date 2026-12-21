@@ -27,41 +27,42 @@ typedef enum logical_operator_type logical_operator_type;
 enum logical_operator_type
 {
 	// source operator
-	TABLE_SCAN_LOGI_OP,
+	TABLE_SCAN_LOGI_OP,            // logical_tuple_def same as table, value becomes NULL
 
 	// unary operators
-	SELECTION_LOGI_OP,
-	PROJECTION_LOGI_OP,
+	SELECTION_LOGI_OP,             // logical_tuple_def same as input, value becomes NULL
+	PROJECTION_LOGI_OP,            // logical_tuple_def same as projection names in AS clause, value becomes expression that outputs it
+	RENAME_LOGI_OP,                // logical_tuple_def same as projection names in AS clause, value becomes NULL
 
 	// aggregation operator
-	AGGREGATION_LOGI_OP,
+	AGGREGATION_LOGI_OP,           // logical_tuple_def same as key concatenated with aggregation values, value becomes cloned aggregation function expressions
 
 	// sort operator
-	SORT_LOGI_OP,
+	SORT_LOGI_OP,                  // logical_tuple_def same as input, value becomes NULL
 
 	// UNIQUE and DISTINCT are aliases, takes a stream of input and output their unique rows
 	// can be implemented using a special case of aggregation operator
-	DISTINCT_LOGI_OP,
+	DISTINCT_LOGI_OP,             // logical_tuple_def same as input, value becomes NULL
 
 	// binary operators
 	// always with conditon, unless the condition is NULL, then it becomes cross join
-	INNER_JOIN_LOGI_OP,
+	INNER_JOIN_LOGI_OP,           // logical_tuple_def same as input1 concatenated with input2, value becomes NULL, same for all 4 joins below
 	LEFT_JOIN_LOGI_OP,
 	RIGHT_JOIN_LOGI_OP,
 	FULL_JOIN_LOGI_OP,
 
 	// outputs only the left side
-	SEMI_JOIN_LOGI_OP,
+	SEMI_JOIN_LOGI_OP,            // logical_tuple_def same as left input, value becomes NULL
 	ANTI_JOIN_LOGI_OP,
 
 	// set operations
-	UNION_LOGI_OP,
-	INTERSECT_LOGI_OP,
-	EXCEPT_LOGI_OP,
+	UNION_LOGI_OP,                // logical_tuple_def same as table, value becomes NULL
+	INTERSECT_LOGI_OP,            // logical_tuple_def same as table, value becomes NULL
+	EXCEPT_LOGI_OP,               // logical_tuple_def same as table, value becomes NULL
 
 	// output control operators
-	OFFSET_LOGI_OP,
-	LIMIT_LOGI_OP,
+	OFFSET_LOGI_OP,               // logical_tuple_def same as table, value becomes NULL
+	LIMIT_LOGI_OP,                // logical_tuple_def same as table, value becomes NULL
 };
 
 typedef struct logical_operator logical_operator;
