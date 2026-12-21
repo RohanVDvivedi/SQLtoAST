@@ -37,6 +37,8 @@ cy_uint get_attrs_count_in_logical_tuple_def(const logical_tuple_def* ltd_p);
 logical_attr_def* get_attr_def_by_position_from_logical_tuple_def(const logical_tuple_def* ltd_p, cy_uint position_index);
 logical_attr_def* get_attr_def_by_name_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* name);
 
+logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* identifier);
+
 int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logical_attr_def* lad_p);
 
 // inserts a new fresh attribute at the last position_index in this logical_tuple_def

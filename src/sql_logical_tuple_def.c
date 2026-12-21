@@ -52,6 +52,33 @@ logical_attr_def* get_attr_def_by_name_from_logical_tuple_def(const logical_tupl
 	return (logical_attr_def*) find_equals_in_hashmap(&(ltd_p->attr_defs_by_name), &((const logical_attr_def){.name = get_dstring_pointing_to_dstring(name)}));
 }
 
+logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* identifier)
+{
+	logical_attr_def* result = NULL;
+
+	result = get_attr_def_by_name_from_logical_tuple_def(ltd_p, identifier);
+	if(result != NULL)
+		return result;
+
+	if(is_prefix_of_dstring(identifier, &(ltd_p->name)) && get_char_count_dstring(identifier) > get_char_count_dstring(&(ltd_p->name)))
+	{
+		cy_uint identifier_length = get_char_count_dstring(identifier);
+		const char* identifier_bytes = get_byte_array_dstring(identifier);
+
+		cy_uint matched_length = get_char_count_dstring(&(ltd_p->name));
+
+		if(identifier_bytes[matched_length] == '.')
+		{
+			dstring possible_attr_name = get_dstring_pointing_to(identifier_bytes + matched_length + 1, identifier_length - matched_length - 1);
+			result = get_attr_def_by_name_from_logical_tuple_def(ltd_p, identifier);
+			if(result != NULL)
+				return result;
+		}
+	}
+
+	return NULL;
+}
+
 int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logical_attr_def* lad_p)
 {
 	return (lad_p != NULL) && (lad_p == get_attr_def_by_position_from_logical_tuple_def(ltd_p, lad_p->position_index));
