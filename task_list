@@ -6,8 +6,6 @@ PICKED TASKS
  * review sql_expr_hashmap
  * use logical tuple def in logical plan to address copy past columns and remember expression that that particular column def was generated from
 
-* write new expression evaluator that uses a byte code array and a slot machine to evaluate expressions, but uses the same expression evaluator
-
 TO BE PICKED TASKS
 
  remaining parts of parsing DDL query
