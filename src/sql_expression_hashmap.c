@@ -2,7 +2,7 @@
 
 #include<stdlib.h>
 
-void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent, sql_expression* key_expr)
+void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent, sql_expression* key_expr, unsigned int owns_key_expr, unsigned int is_key_expr_cloned)
 {
 	// serialize it and compute the hash value
 	{
@@ -16,17 +16,36 @@ void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_ma
 		deinit_dstring(&str);
 	}
 	expr_map_ent->key_expr = key_expr;
+	expr_map_ent->owns_key_expr = !!owns_key_expr;
+	expr_map_ent->is_key_expr_cloned = !!is_key_expr_cloned;
 	expr_map_ent->value = NULL;
 	initialize_llnode(&(expr_map_ent->embed_node_for_sql_expression_hashmap));
 }
 
-sql_expression_hashed_entry* get_new_sql_expression_hashed_entry(sql_expression* key_expr)
+sql_expression_hashed_entry* get_new_sql_expression_hashed_entry(sql_expression* key_expr, unsigned int owns_key_expr, unsigned int is_key_expr_cloned)
 {
 	sql_expression_hashed_entry* expr_map_ent = malloc(sizeof(sql_expression_hashed_entry));
 	if(expr_map_ent == NULL)
 		exit(-1);
-	initialize_sql_expression_hashed_entry(expr_map_ent, key_expr);
+	initialize_sql_expression_hashed_entry(expr_map_ent, key_expr, owns_key_expr, is_key_expr_cloned);
 	return expr_map_ent;
+}
+
+void deinitialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent)
+{
+	if(expr_map_ent->owns_key_expr)
+	{
+		if(expr_map_ent->is_key_expr_cloned)
+			delete_clone_sql_expr(expr_map_ent->key_expr);
+		else
+			delete_sql_expr(expr_map_ent->key_expr);
+	}
+}
+
+void delete_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent)
+{
+	deinitialize_sql_expression_hashed_entry(expr_map_ent);
+	free(expr_map_ent);
 }
 
 static int compare_entry(const void* ent1_vp, const void* ent2_vp)
