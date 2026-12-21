@@ -1,5 +1,7 @@
 #include<sqltoast/sql_expression_hashmap.h>
 
+#include<sqltoast/sql_expression_clone.h>
+
 #include<stdlib.h>
 
 void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent, sql_expression* key_expr, unsigned int owns_key_expr, unsigned int is_key_expr_cloned)
