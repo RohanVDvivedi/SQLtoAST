@@ -26,7 +26,9 @@ struct logical_attr_def
 	// embed node while it lives in attr_defs_by_name
 	bstnode embed_node_by_name;
 
-	// --------- meta attributes below ---------
+	// attributes for the user below
+
+	void* value;
 };
 
 logical_tuple_def* get_new_logical_tuple_def(const dstring* name, cy_uint initial_capacity);

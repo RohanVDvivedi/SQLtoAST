@@ -15,9 +15,11 @@ struct sql_expression_hashed_entry
 	unsigned int owns_key_expr:1;
 	unsigned int is_key_expr_cloned:1;
 
-	void* value;
-
 	llnode embed_node_for_sql_expression_hashmap;
+
+	// attributes for the user below
+
+	void* value;
 };
 
 void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_map_ent, sql_expression* key_expr, unsigned int owns_key_expr, unsigned int is_key_expr_cloned);

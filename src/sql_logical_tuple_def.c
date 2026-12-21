@@ -95,6 +95,8 @@ logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd
 
 	initialize_bstnode(&(lad_p->embed_node_by_name));
 
+	lad_p->value = NULL;
+
 	if(is_full_arraylist(&(ltd_p->attr_defs_by_pos_id)) && !expand_arraylist(&(ltd_p->attr_defs_by_pos_id)))
 		exit(-1);
 	push_back_to_arraylist(&(ltd_p->attr_defs_by_pos_id), lad_p);
