@@ -9,6 +9,7 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 		return NULL;
 
 	// if custom clone can do it, return that
+	if(custom_clone_sql_expr != NULL)
 	{
 		sql_expression* cloned_expr = custom_clone_sql_expr(custom_clone_context, expr);
 		if(cloned_expr != NULL)
