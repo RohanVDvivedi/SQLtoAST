@@ -70,7 +70,7 @@ logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logica
 		if(identifier_bytes[matched_length] == '.')
 		{
 			dstring possible_attr_name = get_dstring_pointing_to(identifier_bytes + matched_length + 1, identifier_length - matched_length - 1);
-			result = get_attr_def_by_name_from_logical_tuple_def(ltd_p, identifier);
+			result = get_attr_def_by_name_from_logical_tuple_def(ltd_p, &possible_attr_name);
 			if(result != NULL)
 				return result;
 		}
