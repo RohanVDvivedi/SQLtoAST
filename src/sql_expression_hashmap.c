@@ -12,7 +12,7 @@ void initialize_sql_expression_hashed_entry(sql_expression_hashed_entry* expr_ma
 		expr_map_ent->hash_value = 0;
 		const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&str);
 		for(cy_uint i = 0; i < get_char_count_dstring(&str); i++)
-			expr_map_ent->hash_value = (3 * expr_map_ent->hash_value + i + 5) + (bytes[i] * 7);
+			expr_map_ent->hash_value = (3 * expr_map_ent->hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
 		deinit_dstring(&str);
 	}
 	expr_map_ent->key_expr = key_expr;

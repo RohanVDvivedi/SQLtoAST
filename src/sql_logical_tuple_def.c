@@ -10,7 +10,7 @@ static cy_uint hash_attr_def_by_name(const void* lad_vp)
 	cy_uint hash = 0;
 	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lad_p->name));
 	for(cy_uint i = 0; i < get_char_count_dstring(&(lad_p->name)); i++)
-		hash = (3 * hash + i + 5) + (bytes[i] * 7);
+		hash = (3 * hash + i + 5) + (((cy_uint)(bytes[i])) * 7);
 	return hash;
 }
 
