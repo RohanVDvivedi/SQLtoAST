@@ -47,23 +47,23 @@ static traversal_status find_all_aggregates_from_expr_pre_order_callback(const s
 {
 	find_all_aggregates_from_expr_context* faafec = context;
 
-	int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
-
-	if(func_type == 0)
+	if(expr->type == SQL_FUNCTION_CALL)
 	{
-		(*(faafec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
-		return EXIT_ITERATION;
-	}
+		int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
 
-	faafec->actual_depth++;
+		if(func_type == 0)
+		{
+			(*(faafec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
+			return EXIT_ITERATION;
+		}
+		else if(func_type == AGGREGATE_FUNCTION)
+		{
+			faafec->aggregate_depth++;
+			faafec->max_aggregate_depth = max(faafec->max_aggregate_depth, faafec->aggregate_depth);
 
-	if(func_type == AGGREGATE_FUNCTION)
-	{
-		faafec->aggregate_depth++;
-		faafec->max_aggregate_depth = max(faafec->max_aggregate_depth, faafec->aggregate_depth);
-
-		if(is_full_arraylist(faafec->aggregates_found) && !expand_arraylist(faafec->aggregates_found))
-			push_back_to_arraylist(faafec->aggregates_found, expr);
+			if(is_full_arraylist(faafec->aggregates_found) && !expand_arraylist(faafec->aggregates_found))
+				push_back_to_arraylist(faafec->aggregates_found, expr);
+		}
 	}
 
 	return CONTINUE_ITERATION;
@@ -73,12 +73,12 @@ static void find_all_aggregates_from_expr_post_order_callback(const sql_expressi
 {
 	find_all_aggregates_from_expr_context* faafec = context;
 
-	int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
-
-	if(func_type == AGGREGATE_FUNCTION)
-		faafec->aggregate_depth--;
-
-	faafec->actual_depth--;
+	if(expr->type == SQL_FUNCTION_CALL)
+	{
+		int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
+		if(func_type == AGGREGATE_FUNCTION)
+			faafec->aggregate_depth--;
+	}
 }
 
 static int find_all_aggregates_from_expr(sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_found)
@@ -86,7 +86,6 @@ static int find_all_aggregates_from_expr(sql_expression* expr, const schema_quer
 	int error = 0;
 	initialize_arraylist(aggregates_found, 0);
 	find_all_aggregates_from_expr_context faafec = {
-		.actual_depth = 0,
 		.aggregate_depth = 0,
 		.max_aggregate_depth = 0,
 		.aggregates_found = aggregates_found,
@@ -105,6 +104,39 @@ static int find_all_aggregates_from_expr(sql_expression* expr, const schema_quer
 		deinitialize_arraylist(aggregates_found);
 		return LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
 	}
+	return LOGICAL_PLAN_SUCCESS;
+}
+
+// utility toolkit to find variable references below
+
+typedef struct find_all_variables_from_expr_context find_all_variables_from_expr_context;
+struct find_all_variables_from_expr_context
+{
+	arraylist* variables_found;
+};
+
+static traversal_status find_all_variables_from_expr_pre_order_callback(const sql_expression* expr, void* context)
+{
+	find_all_variables_from_expr_context* favfec = context;
+
+	if(expr->type == SQL_VAR)
+	{
+		if(is_full_arraylist(favfec->variables_found) && !expand_arraylist(favfec->variables_found))
+			push_back_to_arraylist(favfec->variables_found, expr);
+	}
+
+	return CONTINUE_ITERATION;
+}
+
+static int find_all_variables_from_expr(sql_expression* expr, arraylist* variables_found)
+{
+	initialize_arraylist(variables_found, 0);
+	find_all_variables_from_expr_context favfec = {
+		.variables_found = variables_found,
+	};
+
+	iterate_over_sql_expr(expr, find_all_variables_from_expr_pre_order_callback, NULL, &favfec);
+
 	return LOGICAL_PLAN_SUCCESS;
 }
 
