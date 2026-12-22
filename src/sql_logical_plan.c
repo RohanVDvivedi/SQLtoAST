@@ -63,7 +63,8 @@ static traversal_status find_all_aggregates_from_expr_pre_order_callback(const s
 			faafec->max_aggregate_depth = max(faafec->max_aggregate_depth, faafec->aggregate_depth);
 
 			if(is_full_arraylist(faafec->aggregates_found) && !expand_arraylist(faafec->aggregates_found))
-				push_back_to_arraylist(faafec->aggregates_found, expr);
+				exit(-1);
+			push_back_to_arraylist(faafec->aggregates_found, expr);
 		}
 	}
 
@@ -123,7 +124,8 @@ static traversal_status find_all_variables_from_expr_pre_order_callback(const sq
 	if(expr->type == SQL_VAR)
 	{
 		if(is_full_arraylist(favfec->variables_found) && !expand_arraylist(favfec->variables_found))
-			push_back_to_arraylist(favfec->variables_found, expr);
+			exit(-1);
+		push_back_to_arraylist(favfec->variables_found, expr);
 	}
 
 	return CONTINUE_ITERATION;
