@@ -42,6 +42,85 @@ static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
 static void delete_logical_operator(logical_operator* lo_p);
 static void delete_logical_plan(logical_plan* lp_p);
 
+// lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
+static void get_logical_query_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
+{
+	// if lqp_p is NULL, create it
+	if((*lp_pp) == NULL)
+	{
+		(*lp_pp) = malloc(sizeof(logical_plan));
+		init_empty_dstring(&((*lp_pp)->cte_name), 0);
+		(*lp_pp)->parent_operator = parent_operator;
+		initialize_arraylist(&((*lp_pp)->operators), 0); // expand when you push a new one
+		initialize_bstnode(&((*lp_pp)->embed_node_by_cte_name));
+	}
+
+	logical_plan* lp_p = (*lp_pp);
+
+	switch(dql->type)
+	{
+		case SET_OPERATION :
+		{
+			switch(dql->set_operation.op_type)
+			{
+				case SQL_SET_INTERSECT :
+				{
+					break;
+				}
+				case SQL_SET_UNION :
+				{
+					break;
+				}
+				case SQL_SET_EXCEPT :
+				{
+					break;
+				}
+			}
+
+			// if has order by clause, create it
+
+			// if has offet clause, create it
+
+			// if has limit clause, create it
+
+			break;
+		}
+		case VALUES_QUERY :
+		{
+			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+			delete_logical_plan((*lp_pp));
+			(*lp_pp) = NULL;
+			break;
+		}
+		case SELECT_QUERY :
+		{
+			// decipher from table
+
+			// decipher joins too one by one, concat their outputs one after other
+
+			// resolve where expression, ensure no aggregate functions, make operator out of it
+
+			// if has group by
+				// make projection operator for group by keys, ensure it has no aggregate function calls
+				// make aggregation operator with only keys
+				// make having operator, if it has one, again a selection operator like where clause, for any aggregate function make sure to add it in the aggregation operator
+				// make projection operator for final output
+			// else
+				// analyze all of above if block operators and the ones in order by clause, to see if they have aggregation function call and decide if aggregation having and last projection are needed or not
+
+			// if has order by clause, create it
+
+			// add rename operator as and when needed
+
+			// if has offet clause, create it
+
+			// if has limit clause, create it
+
+			break;
+		}
+	}
+}
+
 logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error)
 {
 	logical_query_plan* lqp_p = malloc(sizeof(logical_query_plan));
@@ -61,6 +140,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_
 		}
 		default :
 		{
+			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
 			delete_logical_query_plan(lqp_p);
 			lqp_p = NULL;
 			break;
