@@ -147,7 +147,8 @@ static int find_all_variables_from_expr(sql_expression* expr, arraylist* variabl
 static void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
 {
 	init_empty_dstring(interim_variable_name, 0);
-	snprintf_dstring(interim_variable_name, "%s_%"PRIu64, prefix, lqp_p->interim_var_counter++);
+	if(!snprintf_dstring(interim_variable_name, "%s_%"PRIu64, prefix, lqp_p->interim_var_counter++))
+		exit(-1);
 }
 
 // get/create logical plan for the given logical query plan recursively
