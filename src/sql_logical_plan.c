@@ -23,6 +23,7 @@
 #include<cutlery/cutlery_math.h>
 
 #include<stdlib.h>
+#include<inttypes.h>
 
 // delete function declarations to keep handy
 
@@ -138,6 +139,14 @@ static int find_all_variables_from_expr(sql_expression* expr, arraylist* variabl
 	iterate_over_sql_expr(expr, find_all_variables_from_expr_pre_order_callback, NULL, &favfec);
 
 	return LOGICAL_PLAN_SUCCESS;
+}
+
+// create an intermediate variable query variable name for the intermediate tuple from query plan
+
+void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
+{
+	init_empty_dstring(interim_variable_name, 0);
+	snprintf_dstring(interim_variable_name, "%s_%"PRIu64, prefix, lqp_p->interim_var_counter++);
 }
 
 // get/create logical plan for the given logical query plan recursively
