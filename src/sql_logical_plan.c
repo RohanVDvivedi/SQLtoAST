@@ -24,25 +24,13 @@
 
 #include<stdlib.h>
 
-static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_vp)
-{
-	const logical_plan* lp1_p = lp1_vp;
-	const logical_plan* lp2_p = lp2_vp;
-	return compare_dstring(&(lp1_p->cte_name), &(lp2_p->cte_name));
-}
-
-static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
-{
-	const logical_plan* lp_p = lp_vp;
-	cy_uint hash_value = 0;
-	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_name));
-	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_name)); i++)
-		hash_value = (3 * hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
-	return hash_value;
-}
+// delete function declarations to keep handy
 
 static void delete_logical_operator(logical_operator* lo_p);
+
 static void delete_logical_plan(logical_plan* lp_p);
+
+// utility toolkit to find aggregate function calls below
 
 typedef struct find_all_aggregates_from_expr_context find_all_aggregates_from_expr_context;
 struct find_all_aggregates_from_expr_context
@@ -119,6 +107,8 @@ static int find_all_aggregates_from_expr(sql_expression* expr, const schema_quer
 	}
 	return LOGICAL_PLAN_SUCCESS;
 }
+
+// get/create logical plan for the given logical query plan recursively
 
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
 static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
@@ -199,6 +189,27 @@ static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_quer
 	}
 }
 
+// callbacks for hash map to find cte-s by name
+
+static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_vp)
+{
+	const logical_plan* lp1_p = lp1_vp;
+	const logical_plan* lp2_p = lp2_vp;
+	return compare_dstring(&(lp1_p->cte_name), &(lp2_p->cte_name));
+}
+
+static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
+{
+	const logical_plan* lp_p = lp_vp;
+	cy_uint hash_value = 0;
+	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_name));
+	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_name)); i++)
+		hash_value = (3 * hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
+	return hash_value;
+}
+
+// create logical query plan, composed of logical plans
+
 logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error)
 {
 	logical_query_plan* lqp_p = malloc(sizeof(logical_query_plan));
@@ -227,6 +238,8 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 
 	return lqp_p;
 }
+
+// object deletion machinery below
 
 static void notify_delete_clone_sql_expr(void* resource_p, const void* data_p)
 {
