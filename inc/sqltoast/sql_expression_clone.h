@@ -1,5 +1,5 @@
-#ifndef SQL_EXPRESSION_ITER_H
-#define SQL_EXPRESSION_ITER_H
+#ifndef SQL_EXPRESSION_CLONE_H
+#define SQL_EXPRESSION_CLONE_H
 
 #include<sqltoast/sql_expression.h>
 
