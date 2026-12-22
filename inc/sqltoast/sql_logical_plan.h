@@ -2,25 +2,24 @@
 #define SQL_LOGICAL_PLAN_H
 
 #include<sqltoast/sqltoast.h>
+#include<sqltoast/sql_logical_tuple_def.h>
 
 #include<cutlery/dstring.h>
+
+#define EXPRESSIONED_FUNCTION 1
+#define AGGREGATE_FUNCTION    2
 
 typedef struct schema_query_interface schema_query_interface;
 struct schema_query_interface
 {
 	void* schema_context;
 
-	// return NULL if such a table does not exists
-	void* (*fetch_table_handle_by_name)(const dstring* table_name, void* schema_context);
-	uint32_t (*get_column_count_for_fetched_table_handle)(void* table_handle, void* schema_context);
-	void* (*fetch_column_handle_for_fetched_table_handle_by_column_name)(void* table_handle, const dstring* column_name, void* schema_context);
-	void* (*fetch_column_handle_for_fetched_table_handle_by_index)(void* table_handle, uint32_t index, void* schema_context); // index < get_column_count_*
-	uint32_t (*get_index_for_column_in_table)(void* table_handle, void* column_handle, void* schema_context);
+	// return NULL if such a table does not exists, else return information about the table schema
+	logical_tuple_def* (*fetch_table_schema_by_name)(const dstring* table_name, void* schema_context);
 
-	// return NULL if such a function does not exists
-	void* (*fetch_function_handle_by_name)(const dstring* function_name, void* schema_context);
-	int (*is_aggregate_function_for_fetched_function_handle)(void* function_handle, void* schema_context);
-	uint32_t (*get_param_count_for_fetched_function_handle)(void* function_handle, void* schema_context);
+	// return 0 if such a function does not exists, or this could not determined
+	// else return any of EXPRESSIONED_FUNCTION or AGGREGATE_FUNCTION
+	int (*fetch_function_types_by_name)(const dstring* function_name, set_op_mod aggregate_mode, void* schema_context);
 };
 
 typedef enum logical_operator_type logical_operator_type;
@@ -67,94 +66,19 @@ enum logical_operator_type
 
 typedef struct logical_operator logical_operator;
 
-typedef struct table_scan_info table_scan_info;
-struct table_scan_info
-{
-	dstring scan_name;
-	void* table_handle;
-};
-
-typedef struct selection_info selection_info;
-struct selection_info
-{
-	logical_operator* input_operator;
-
-	sql_expression* selection_expr;
-};
-
-typedef struct projection_info projection_info;
-struct projection_info
-{
-	logical_operator* input_operator;
-
-	arraylist projection_exprs;
-};
-
-typedef struct column_position column_position;
-struct column_position
-{
-	uint32_t intermediate_relation_id; // set to UINT32_MAX, if there is no join prior to this operator
-	uint32_t intermediate_column_id;
-};
-
-typedef struct aggregate_call aggregate_call;
-struct aggregate_call
-{
-	void* function_handle;
-
-	uint32_t parameter_count;
-	column_position* parameter_positions;
-};
-
 typedef struct aggregation_info aggregation_info;
 struct aggregation_info
 {
-	logical_operator* input_operator;
-
-	uint32_t keys_count;
-	column_position* key_positions;
-
-	arraylist aggregate_function_calls; // has pointers for aggregate_call structs
+	uint32_t keys_count; // the first keys_count attributes in the output_def are keys, and have the same name as it's input_operator
+	hashmap aggregate_function_exprs; // has pointers to actual clones sql_expressions that only takes in input params as variables from input_operator's output_def
 };
 
 typedef struct sort_info sort_info;
 struct sort_info
 {
-	logical_operator* input_operator;
-
 	uint32_t keys_count;
-	column_position* key_positions;
-	unsigned int* is_key_dir_desc;
-};
-
-typedef struct distinct_info distinct_info;
-struct distinct_info
-{
-	logical_operator* input_operator;
-};
-
-typedef struct join_info join_info;
-struct join_info
-{
-	logical_operator* input_operator[2];
-
-	sql_expression* join_expr;
-};
-
-typedef struct set_op_info set_op_info;
-struct set_op_info
-{
-	logical_operator* input_operator[2];
-
-	unsigned int is_all:1; // if is_all == 0, implies it must have a distinct output
-};
-
-typedef struct output_control_op_info output_control_op_info;
-struct output_control_op_info
-{
-	logical_operator* input_operator;
-
-	uint64_t count;
+	arraylist key_positions; // keys are not necessarily the first keys_count number of attributes in the output, so the arraylist of those keys pointers in the output_def are placed here
+	// their value if NULL, means ascending, if value is not NULL it means descending
 };
 
 typedef struct logical_operator logical_operator;
@@ -164,16 +88,45 @@ struct logical_operator
 
 	union
 	{
-		table_scan_info table_scan_info;					// type = TABLE_SCAN_LOGI_OP
-		selection_info selection_info;						// type = SELECTION_LOGI_OP
-		projection_info projection_info;					// type = PROJECTION_LOGI_OP
-		aggregation_info aggregation_info;					// type = AGGREGATION_LOGI_OP
-		sort_info sort_info;								// type = SORT_LOGI_OP
-		distinct_info distinct_info;						// type = DISTINCT_LOGI_OP
-		join_info join_info;								// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP
-		set_op_info set_op_info;							// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
-		output_control_op_info output_control_op_info;		// type = OFFSET_LOGI_OP LIMIT_LOGI_OP
+		logical_operator* input_operator;
+		logical_operator* left_input_operator; // new name only for the operators that are SET operations or JOIN operations
 	};
+	logical_operator* right_input_operator; // is NULL, unless for INNER_JOIN_LOGI_OP, LEFT_JOIN_LOGI_OP, RIGHT_JOIN_LOGI_OP, FULL_JOIN_LOGI_OP, SEMI_JOIN_LOGI_OP, ANTI_JOIN_LOGI_OP, UNION_LOGI_OP, INTERSECT_LOGI_OP, EXCEPT_LOGI_OP
+
+	union
+	{
+		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
+		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions wholse variables pointing to attributes in input_operator's output_def
+		aggregation_info aggregation_info;			// type = AGGREGATION_LOGI_OP
+		sort_info sort_info;						// type = SORT_LOGI_OP
+		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def
+		unsigned int set_op_is_all:1;				// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
+		sql_expression* count_expr;					// type = OFFSET_LOGI_OP LIMIT_LOGI_OP -> has variables pointing to output_def of parent_operator
+	};
+
+	logical_tuple_def* output_def;
+};
+
+typedef struct logical_plan logical_plan;
+struct logical_plan
+{
+	dstring cte_name; // valid only if it is a CTE, for main query or sub_query this is absent and set to empty string
+
+	logical_operator* parent_operator; // the parent operator whose sql_expression created a sub_query for this logical_plan, NULL for main_query and for CTE
+
+	arraylist operators; // logical_operators linked to each other
+};
+
+typedef struct logical_query_plan logical_query_plan;
+struct logical_query_plan
+{
+	logical_plan* main_query; // main_query
+
+	hashmap cte_queries; // need to store them by name to access their output_def when needed
+
+	arraylist sub_queries; // need references to delete them
+
+	uint64_t interim_var_counter; // starts with 7 and increments forever
 };
 
 typedef enum logical_plan_error logical_plan_error;
@@ -183,18 +136,14 @@ enum logical_plan_error
 	LOGICAL_PLAN_UNIDENTIFIED_TABLE = -1,
 	LOGICAL_PLAN_UNIDENTIFIED_COLUMN = -2,
 	LOGICAL_PLAN_UNIDENTIFIED_FUNCTION = -3,
-	LOGICAL_PLAN_FUNCTION_NOT_AGGREGATE = -4,
-	LOGICAL_PLAN_UNSUPPORTED_QUERY = -5,
-	LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH = -6,
+	LOGICAL_PLAN_UNSUPPORTED_QUERY = -4,
+	LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH = -5,
+	LOGICAL_PLAN_CTE_RECURSIVE_REFERENCE = -6,
 };
 
-// returns a tree of logical operator nodes
-// error == 0, implies success
-logical_operator* get_logical_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error);
+// sql must be DQL or DML
+logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error);
 
-// sql must be DQL
-logical_operator* get_logical_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error);
-
-void delete_logical_plan(logical_operator* root);
+void delete_logical_query_plan(logical_operator* root);
 
 #endif
