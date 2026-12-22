@@ -61,114 +61,117 @@ sql_dml* new_dml(sql_dml_type type)
 	return dml;
 }
 
+#define snprintf_dstring_safe(...) do{if(!snprintf_dstring(__VA_ARGS__))exit(-1);}while(0)
+#define concatenate_dstring_safe(...) do{if(!concatenate_dstring(__VA_ARGS__))exit(-1);}while(0)
+
 void snprint_dml(dstring* str_p, const sql_dml* dml)
 {
 	if(get_element_count_arraylist(&(dml->with_ctes)) > 0)
 	{
-		snprintf_dstring(str_p, "WITH ");
+		snprintf_dstring_safe(str_p, "WITH ");
 		if(dml->with_recursive_ctes)
-			snprintf_dstring(str_p, "RECURSIVE ");
+			snprintf_dstring_safe(str_p, "RECURSIVE ");
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(dml->with_ctes)); i++)
 		{
 			if(i != 0)
-				snprintf_dstring(str_p, ", ");
+				snprintf_dstring_safe(str_p, ", ");
 
 			const sql_cte* cte = get_from_front_of_arraylist(&(dml->with_ctes), i);
 			snprint_cte(str_p, cte);
 		}
-		snprintf_dstring(str_p, " (");
+		snprintf_dstring_safe(str_p, " (");
 	}
 
 	switch(dml->type)
 	{
 		case INSERT_QUERY :
 		{
-			snprintf_dstring(str_p, "INSERT INTO ");
-			concatenate_dstring(str_p, &(dml->insert_query.table_name));
+			snprintf_dstring_safe(str_p, "INSERT INTO ");
+			concatenate_dstring_safe(str_p, &(dml->insert_query.table_name));
 
 			if(get_element_count_arraylist(&(dml->insert_query.column_name_list)) > 0)
 			{
-				snprintf_dstring(str_p, "(");
+				snprintf_dstring_safe(str_p, "(");
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dml->insert_query.column_name_list)); i++)
 				{
 					if(i != 0)
-						snprintf_dstring(str_p, ",");
-					concatenate_dstring(str_p, (dstring*) get_from_front_of_arraylist(&(dml->insert_query.column_name_list), i));
+						snprintf_dstring_safe(str_p, ",");
+					concatenate_dstring_safe(str_p, (dstring*) get_from_front_of_arraylist(&(dml->insert_query.column_name_list), i));
 				}
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 
 			if(dml->insert_query.input_data_query)
 			{
-				snprintf_dstring(str_p, " ");
+				snprintf_dstring_safe(str_p, " ");
 				snprint_dql(str_p, dml->insert_query.input_data_query);
 			}
 			else
 			{
-				snprintf_dstring(str_p, " DEFAULT VALUES");
+				snprintf_dstring_safe(str_p, " DEFAULT VALUES");
 			}
 
 			break;
 		}
 		case UPDATE_QUERY :
 		{
-			snprintf_dstring(str_p, "UPDATE ");
-			concatenate_dstring(str_p, &(dml->update_query.table_name));
+			snprintf_dstring_safe(str_p, "UPDATE ");
+			concatenate_dstring_safe(str_p, &(dml->update_query.table_name));
 
 			{
-				snprintf_dstring(str_p, " SET ");
+				snprintf_dstring_safe(str_p, " SET ");
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dml->update_query.values_to_be_set)); i++)
 				{
 					if(i != 0)
-						snprintf_dstring(str_p, ", ");
+						snprintf_dstring_safe(str_p, ", ");
 
 					columns_to_be_set* c = (columns_to_be_set*) get_from_front_of_arraylist(&(dml->update_query.values_to_be_set), i);
 
-					snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "(");
 					for(cy_uint j = 0; j < get_element_count_arraylist(&(c->column_names)); j++)
 					{
 						if(j != 0)
-							snprintf_dstring(str_p, ",");
-						concatenate_dstring(str_p, (const dstring*) get_from_front_of_arraylist(&(c->column_names), j));
+							snprintf_dstring_safe(str_p, ",");
+						concatenate_dstring_safe(str_p, (const dstring*) get_from_front_of_arraylist(&(c->column_names), j));
 					}
-					snprintf_dstring(str_p, ") = (");
+					snprintf_dstring_safe(str_p, ") = (");
 					for(cy_uint j = 0; j < get_element_count_arraylist(&(c->value_exprs)); j++)
 					{
 						if(j != 0)
-							snprintf_dstring(str_p, ",");
+							snprintf_dstring_safe(str_p, ",");
 						const sql_expression* value_expr = get_from_front_of_arraylist(&(c->value_exprs), j);
 						if(value_expr)
 						{
-							snprintf_dstring(str_p, "(");
+							snprintf_dstring_safe(str_p, "(");
 							snprint_sql_expr(str_p, value_expr);
-							snprintf_dstring(str_p, ")");
+							snprintf_dstring_safe(str_p, ")");
 						}
 						else
-							snprintf_dstring(str_p, "DEFAULT");
+							snprintf_dstring_safe(str_p, "DEFAULT");
 					}
-					snprintf_dstring(str_p, ")");
+					snprintf_dstring_safe(str_p, ")");
 				}
 			}
 
 			if(dml->update_query.where_expr)
 			{
-				snprintf_dstring(str_p, " WHERE (");
+				snprintf_dstring_safe(str_p, " WHERE (");
 				snprint_sql_expr(str_p, dml->update_query.where_expr);
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 
 			break;
 		}
 		case DELETE_QUERY :
 		{
-			snprintf_dstring(str_p, "DELETE FROM ");
-			concatenate_dstring(str_p, &(dml->delete_query.table_name));
+			snprintf_dstring_safe(str_p, "DELETE FROM ");
+			concatenate_dstring_safe(str_p, &(dml->delete_query.table_name));
 
 			if(dml->delete_query.where_expr)
 			{
-				snprintf_dstring(str_p, " WHERE (");
+				snprintf_dstring_safe(str_p, " WHERE (");
 				snprint_sql_expr(str_p, dml->delete_query.where_expr);
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 
 			break;
@@ -177,26 +180,26 @@ void snprint_dml(dstring* str_p, const sql_dml* dml)
 
 	if(get_element_count_arraylist(&(dml->returning_projections)) > 0)
 	{
-		snprintf_dstring(str_p, " RETURNING ");
+		snprintf_dstring_safe(str_p, " RETURNING ");
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(dml->returning_projections)); i++)
 		{
 			if(i != 0)
-				snprintf_dstring(str_p, ",");
+				snprintf_dstring_safe(str_p, ",");
 			const projection* p = get_from_front_of_arraylist(&(dml->returning_projections), i);
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, p->projection_expr);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			if(!is_empty_dstring(&(p->as)))
 			{
-				snprintf_dstring(str_p, " AS ");
-				concatenate_dstring(str_p, &(p->as));
+				snprintf_dstring_safe(str_p, " AS ");
+				concatenate_dstring_safe(str_p, &(p->as));
 			}
 		}
 	}
 
 	if(get_element_count_arraylist(&(dml->with_ctes)) > 0)
 	{
-		snprintf_dstring(str_p, ")");
+		snprintf_dstring_safe(str_p, ")");
 	}
 }
 

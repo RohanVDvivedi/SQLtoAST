@@ -46,42 +46,45 @@ sql_type* new_sql_type(sql_type_name type_name)
 	return t;
 }
 
+#define snprintf_dstring_safe(...) do{if(!snprintf_dstring(__VA_ARGS__))exit(-1);}while(0)
+#define concatenate_dstring_safe(...) do{if(!concatenate_dstring(__VA_ARGS__))exit(-1);}while(0)
+
 void snprint_sql_type(dstring* str_p, const sql_type* t)
 {
 	if(t->type_name != SQL_CUSTOM_TYPE)
 	{
-		snprintf_dstring(str_p, "%s", type_names[t->type_name]);
+		snprintf_dstring_safe(str_p, "%s", type_names[t->type_name]);
 		if(t->spec_size > 0)
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			for(int i = 0; i < t->spec_size; i++)
 			{
 				if(i > 0)
-					snprintf_dstring(str_p, ",");
-				snprintf_dstring(str_p, "%"PRId64, t->spec[i]);
+					snprintf_dstring_safe(str_p, ",");
+				snprintf_dstring_safe(str_p, "%"PRId64, t->spec[i]);
 			}
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 		}
 		if(t->type_name == SQL_TIME || t->type_name == SQL_TIMESTAMP)
 		{
 			if(t->with_time_zone)
-				snprintf_dstring(str_p, " WITH TIME ZONE");
+				snprintf_dstring_safe(str_p, " WITH TIME ZONE");
 			else
-				snprintf_dstring(str_p, " WITHOUT TIME ZONE");
+				snprintf_dstring_safe(str_p, " WITHOUT TIME ZONE");
 		}
 	}
 	else
-		concatenate_dstring(str_p, &(t->custom_type_name));
+		concatenate_dstring_safe(str_p, &(t->custom_type_name));
 
 	if(t->for_array)
 	{
-		snprintf_dstring(str_p, " ARRAY");
+		snprintf_dstring_safe(str_p, " ARRAY");
 		for(int i = 0; i < t->array_dims_size; i++)
 		{
 			if(t->array_dims[i] == -1)
-				snprintf_dstring(str_p, "[]");
+				snprintf_dstring_safe(str_p, "[]");
 			else
-				snprintf_dstring(str_p, "[%"PRId64"]", t->array_dims[i]);
+				snprintf_dstring_safe(str_p, "[%"PRId64"]", t->array_dims[i]);
 		}
 	}
 }

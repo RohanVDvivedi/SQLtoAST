@@ -470,276 +470,279 @@ sql_expression* flatten_similar_associative_operators_in_sql_expression(sql_expr
 	return NULL;
 }
 
+#define snprintf_dstring_safe(...) do{if(!snprintf_dstring(__VA_ARGS__))exit(-1);}while(0)
+#define concatenate_dstring_safe(...) do{if(!concatenate_dstring(__VA_ARGS__))exit(-1);}while(0)
+
 void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 {
 	switch(expr->type)
 	{
 		case SQL_MUL_INV :
 		{
-			snprintf_dstring(str_p, "1/(");
+			snprintf_dstring_safe(str_p, "1/(");
 			snprint_sql_expr(str_p, expr->unary_of);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_NEG :
 		{
-			snprintf_dstring(str_p, "-(");
+			snprintf_dstring_safe(str_p, "-(");
 			snprint_sql_expr(str_p, expr->unary_of);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_BITNOT :
 		{
-			snprintf_dstring(str_p, "~(");
+			snprintf_dstring_safe(str_p, "~(");
 			snprint_sql_expr(str_p, expr->unary_of);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LOGNOT :
 		{
-			snprintf_dstring(str_p, "NOT(");
+			snprintf_dstring_safe(str_p, "NOT(");
 			snprint_sql_expr(str_p, expr->unary_of);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
 		case SQL_ADD :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")+(");
+			snprintf_dstring_safe(str_p, ")+(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_SUB :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")-(");
+			snprintf_dstring_safe(str_p, ")-(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_MUL :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")*(");
+			snprintf_dstring_safe(str_p, ")*(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_DIV :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")/(");
+			snprintf_dstring_safe(str_p, ")/(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_MOD :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")%%(");
+			snprintf_dstring_safe(str_p, ")%%(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_GT :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")>");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")>");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_GTE :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")>=");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")>=");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LT :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")<");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")<");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LTE :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")<=");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")<=");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_EQ :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")=");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")=");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_NEQ :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")<>");
-			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, ")<>");
+			if(expr->cmp_rhs_quantfier != SQL_CMP_NONE) snprintf_dstring_safe(str_p, "%s", ((expr->cmp_rhs_quantfier == SQL_CMP_ANY) ? "ANY" : "ALL"));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				snprint_sql_expr(str_p, expr->right);
 			else
 				snprint_dql(str_p, expr->right_sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_BITAND :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")&(");
+			snprintf_dstring_safe(str_p, ")&(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_BITOR :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")|(");
+			snprintf_dstring_safe(str_p, ")|(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_BITXOR :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")^(");
+			snprintf_dstring_safe(str_p, ")^(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LOGAND :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")AND(");
+			snprintf_dstring_safe(str_p, ")AND(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LOGOR :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")OR(");
+			snprintf_dstring_safe(str_p, ")OR(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LOGXOR :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")XOR(");
+			snprintf_dstring_safe(str_p, ")XOR(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LSHIFT :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")<<(");
+			snprintf_dstring_safe(str_p, ")<<(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_RSHIFT :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")>>(");
+			snprintf_dstring_safe(str_p, ")>>(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_CONCAT :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")||(");
+			snprintf_dstring_safe(str_p, ")||(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_LIKE :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")LIKE(");
+			snprintf_dstring_safe(str_p, ")LIKE(");
 			snprint_sql_expr(str_p, expr->right);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case SQL_IS :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->left);
-			snprintf_dstring(str_p, ")IS ");
+			snprintf_dstring_safe(str_p, ")IS ");
 			snprint_sql_expr(str_p, expr->right);
 			break;
 		}
 
 		case SQL_BTWN :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->btwn_input);
-			snprintf_dstring(str_p, ")BETWEEN(");
+			snprintf_dstring_safe(str_p, ")BETWEEN(");
 			snprint_sql_expr(str_p, expr->bounds[0]);
-			snprintf_dstring(str_p, ")AND(");
+			snprintf_dstring_safe(str_p, ")AND(");
 			snprint_sql_expr(str_p, expr->bounds[1]);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
@@ -748,10 +751,10 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "+");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "+");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
@@ -760,10 +763,10 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "*");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "*");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
@@ -772,10 +775,10 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "AND");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "AND");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
@@ -784,10 +787,10 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "OR");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "OR");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
@@ -796,10 +799,10 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "XOR");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "XOR");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
@@ -808,18 +811,18 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, "||");
-				snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "||");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->expr_list), i));
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
 		case SQL_IN :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, expr->in_input);
-			snprintf_dstring(str_p, ")IN(");
+			snprintf_dstring_safe(str_p, ")IN(");
 			if(expr->in_sub_query)
 				snprint_dql(str_p, expr->in_sub_query);
 			else
@@ -827,105 +830,105 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->in_expr_list)); i++)
 				{
 					if(i != 0)
-						snprintf_dstring(str_p, ",");
+						snprintf_dstring_safe(str_p, ",");
 					snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->in_expr_list), i));
 				}
 			}
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
 		case SQL_STR :
 		{
-			snprintf_dstring(str_p, "'");
-			concatenate_dstring(str_p, &(expr->value));
-			snprintf_dstring(str_p, "'");
+			snprintf_dstring_safe(str_p, "'");
+			concatenate_dstring_safe(str_p, &(expr->value));
+			snprintf_dstring_safe(str_p, "'");
 			break;
 		}
 		case SQL_NUM :
 		{
-			concatenate_dstring(str_p, &(expr->value));
+			concatenate_dstring_safe(str_p, &(expr->value));
 			break;
 		}
 		case SQL_VAR :
 		{
-			concatenate_dstring(str_p, &(expr->value));
+			concatenate_dstring_safe(str_p, &(expr->value));
 			break;
 		}
 
 		case SQL_TRUE :
 		{
-			snprintf_dstring(str_p, "TRUE");
+			snprintf_dstring_safe(str_p, "TRUE");
 			break;
 		}
 		case SQL_FALSE :
 		{
-			snprintf_dstring(str_p, "FALSE");
+			snprintf_dstring_safe(str_p, "FALSE");
 			break;
 		}
 		case SQL_UNKNOWN :
 		{
-			snprintf_dstring(str_p, "UNKNOWN");
+			snprintf_dstring_safe(str_p, "UNKNOWN");
 			break;
 		}
 		case SQL_NULL :
 		{
-			snprintf_dstring(str_p, "NULL");
+			snprintf_dstring_safe(str_p, "NULL");
 			break;
 		}
 
 		case SQL_PARAMETER :
 		{
 			if(expr->parameter_resolution == NULL)
-				concatenate_dstring(str_p, &(expr->parameter_name));
+				concatenate_dstring_safe(str_p, &(expr->parameter_name));
 			else
 			{
-				snprintf_dstring(str_p, "(");
+				snprintf_dstring_safe(str_p, "(");
 				snprint_sql_expr(str_p, expr->parameter_resolution);
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
 
 		case SQL_FUNCTION_CALL :
 		{
-			concatenate_dstring(str_p, &(expr->func_name));
-			snprintf_dstring(str_p, "(");
+			concatenate_dstring_safe(str_p, &(expr->func_name));
+			snprintf_dstring_safe(str_p, "(");
 			if(expr->aggregate_mode == SQL_RESULT_SET_DISTINCT)
-				snprintf_dstring(str_p, "DISTINCT ");
+				snprintf_dstring_safe(str_p, "DISTINCT ");
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->param_expr_list)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, ",");
+					snprintf_dstring_safe(str_p, ",");
 				snprint_sql_expr(str_p, get_from_front_of_arraylist(&(expr->param_expr_list), i));
 			}
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
 		case SQL_CAST :
 		{
-			snprintf_dstring(str_p, "CAST((");
+			snprintf_dstring_safe(str_p, "CAST((");
 			snprint_sql_expr(str_p, expr->cast_expr);
-			snprintf_dstring(str_p, ") AS ");
+			snprintf_dstring_safe(str_p, ") AS ");
 			snprint_sql_type(str_p, expr->cast_type);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
 		case SQL_SUB_QUERY :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_dql(str_p, expr->sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
 		case SQL_EXISTS :
 		{
-			snprintf_dstring(str_p, "EXISTS(");
+			snprintf_dstring_safe(str_p, "EXISTS(");
 			snprint_dql(str_p, expr->sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 
@@ -933,35 +936,35 @@ void snprint_sql_expr(dstring* str_p, const sql_expression* expr)
 		{
 			if(expr->case_expr)
 			{
-				snprintf_dstring(str_p, "CASE(");
+				snprintf_dstring_safe(str_p, "CASE(");
 				snprint_sql_expr(str_p, expr->case_expr);
-				snprintf_dstring(str_p, ") ");
+				snprintf_dstring_safe(str_p, ") ");
 			}
 			else
-				snprintf_dstring(str_p, "CASE ");
+				snprintf_dstring_safe(str_p, "CASE ");
 			for(cy_uint i = 0; i < min(get_element_count_arraylist(&(expr->when_exprs)), get_element_count_arraylist(&(expr->then_exprs))); i++)
 			{
 				{
 					const sql_expression* when = get_from_front_of_arraylist(&(expr->when_exprs), i);
-					snprintf_dstring(str_p, "WHEN(");
+					snprintf_dstring_safe(str_p, "WHEN(");
 					snprint_sql_expr(str_p, when);
-					snprintf_dstring(str_p, ") ");
+					snprintf_dstring_safe(str_p, ") ");
 				}
 
 				{
 					const sql_expression* then = get_from_front_of_arraylist(&(expr->then_exprs), i);
-					snprintf_dstring(str_p, "THEN(");
+					snprintf_dstring_safe(str_p, "THEN(");
 					snprint_sql_expr(str_p, then);
-					snprintf_dstring(str_p, ") ");
+					snprintf_dstring_safe(str_p, ") ");
 				}
 			}
 			if(expr->else_expr)
 			{
-				snprintf_dstring(str_p, "ELSE(");
+				snprintf_dstring_safe(str_p, "ELSE(");
 				snprint_sql_expr(str_p, expr->else_expr);
-				snprintf_dstring(str_p, ") ");
+				snprintf_dstring_safe(str_p, ") ");
 			}
-			snprintf_dstring(str_p, "END");
+			snprintf_dstring_safe(str_p, "END");
 			break;
 		}
 	}

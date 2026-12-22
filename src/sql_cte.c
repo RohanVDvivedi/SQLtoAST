@@ -22,23 +22,26 @@ sql_cte* new_cte(sql_cte_type cte_type)
 	return cte;
 }
 
+#define snprintf_dstring_safe(...) do{if(!snprintf_dstring(__VA_ARGS__))exit(-1);}while(0)
+#define concatenate_dstring_safe(...) do{if(!concatenate_dstring(__VA_ARGS__))exit(-1);}while(0)
+
 void snprint_cte(dstring* str_p, const sql_cte* cte)
 {
-	concatenate_dstring(str_p, &(cte->cte_name));
+	concatenate_dstring_safe(str_p, &(cte->cte_name));
 
 	if(get_element_count_arraylist(&(cte->cte_column_names)) > 0)
 	{
-		snprintf_dstring(str_p, "(");
+		snprintf_dstring_safe(str_p, "(");
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(cte->cte_column_names)); i++)
 		{
 			if(i != 0)
-				snprintf_dstring(str_p, ",");
-			concatenate_dstring(str_p, (const dstring*) get_from_front_of_arraylist(&(cte->cte_column_names), i));
+				snprintf_dstring_safe(str_p, ",");
+			concatenate_dstring_safe(str_p, (const dstring*) get_from_front_of_arraylist(&(cte->cte_column_names), i));
 		}
-		snprintf_dstring(str_p, ")");
+		snprintf_dstring_safe(str_p, ")");
 	}
 
-	snprintf_dstring(str_p, " AS (");
+	snprintf_dstring_safe(str_p, " AS (");
 
 	switch(cte->cte_type)
 	{
@@ -54,7 +57,7 @@ void snprint_cte(dstring* str_p, const sql_cte* cte)
 		}
 	}
 
-	snprintf_dstring(str_p, ")");
+	snprintf_dstring_safe(str_p, ")");
 }
 
 int are_equal_cte(const sql_cte* cte1, const sql_cte* cte2)

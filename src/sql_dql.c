@@ -174,20 +174,23 @@ void flatten_exprs_dql(sql_dql* dql)
 		dql->limit_expr = flatten_similar_associative_operators_in_sql_expression(dql->limit_expr);
 }
 
+#define snprintf_dstring_safe(...) do{if(!snprintf_dstring(__VA_ARGS__))exit(-1);}while(0)
+#define concatenate_dstring_safe(...) do{if(!concatenate_dstring(__VA_ARGS__))exit(-1);}while(0)
+
 static void snprint_relation_input(dstring* str_p, const relation_input* ri_p)
 {
 	switch(ri_p->type)
 	{
 		case RELATION :
 		{
-			concatenate_dstring(str_p, &(ri_p->relation_name));
+			concatenate_dstring_safe(str_p, &(ri_p->relation_name));
 			break;
 		}
 		case SUB_QUERY :
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_dql(str_p, ri_p->sub_query);
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 			break;
 		}
 		case FUNCTION_CALL :
@@ -198,18 +201,18 @@ static void snprint_relation_input(dstring* str_p, const relation_input* ri_p)
 	}
 	if(!is_empty_dstring(&(ri_p->as)))
 	{
-		snprintf_dstring(str_p, " AS ");
-		concatenate_dstring(str_p, &(ri_p->as));
+		snprintf_dstring_safe(str_p, " AS ");
+		concatenate_dstring_safe(str_p, &(ri_p->as));
 		if(get_element_count_arraylist(&(ri_p->columns_as)) > 0)
 		{
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(ri_p->columns_as)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, ",");
-				concatenate_dstring(str_p, (const dstring*) get_from_front_of_arraylist(&(ri_p->columns_as), i));
+					snprintf_dstring_safe(str_p, ",");
+				concatenate_dstring_safe(str_p, (const dstring*) get_from_front_of_arraylist(&(ri_p->columns_as), i));
 			}
-			snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, ")");
 		}
 	}
 }
@@ -218,78 +221,78 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 {
 	if(get_element_count_arraylist(&(dql->with_ctes)) > 0)
 	{
-		snprintf_dstring(str_p, "WITH ");
+		snprintf_dstring_safe(str_p, "WITH ");
 		if(dql->with_recursive_ctes)
-			snprintf_dstring(str_p, "RECURSIVE ");
+			snprintf_dstring_safe(str_p, "RECURSIVE ");
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->with_ctes)); i++)
 		{
 			if(i != 0)
-				snprintf_dstring(str_p, ", ");
+				snprintf_dstring_safe(str_p, ", ");
 
 			const sql_cte* cte = get_from_front_of_arraylist(&(dql->with_ctes), i);
 			snprint_cte(str_p, cte);
 		}
-		snprintf_dstring(str_p, " (");
+		snprintf_dstring_safe(str_p, " (");
 	}
 
 	switch(dql->type)
 	{
 		case SELECT_QUERY :
 		{
-			snprintf_dstring(str_p, "SELECT");
+			snprintf_dstring_safe(str_p, "SELECT");
 
 			if(dql->select_query.projection_mode == SQL_RESULT_SET_DISTINCT)
-				snprintf_dstring(str_p, " DISTINCT");
+				snprintf_dstring_safe(str_p, " DISTINCT");
 
 			if(get_element_count_arraylist(&(dql->select_query.projections)) > 0)
 			{
-				snprintf_dstring(str_p, " ");
+				snprintf_dstring_safe(str_p, " ");
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.projections)); i++)
 				{
 					if(i != 0)
-						snprintf_dstring(str_p, ",");
+						snprintf_dstring_safe(str_p, ",");
 					const projection* p = get_from_front_of_arraylist(&(dql->select_query.projections), i);
-					snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "(");
 					snprint_sql_expr(str_p, p->projection_expr);
-					snprintf_dstring(str_p, ")");
+					snprintf_dstring_safe(str_p, ")");
 					if(!is_empty_dstring(&(p->as)))
 					{
-						snprintf_dstring(str_p, " AS ");
-						concatenate_dstring(str_p, &(p->as));
+						snprintf_dstring_safe(str_p, " AS ");
+						concatenate_dstring_safe(str_p, &(p->as));
 					}
 				}
 			}
 
 			if(dql->select_query.has_base_input)
 			{
-				snprintf_dstring(str_p, " FROM ");
+				snprintf_dstring_safe(str_p, " FROM ");
 				snprint_relation_input(str_p, &(dql->select_query.base_input));
 			}
 
 			if(get_element_count_arraylist(&(dql->select_query.joins_with)) > 0)
 			{
-				snprintf_dstring(str_p, " ");
+				snprintf_dstring_safe(str_p, " ");
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.joins_with)); i++)
 				{
 					const join_with* j = get_from_front_of_arraylist(&(dql->select_query.joins_with), i);
 
 					if(j->condition_type == NATURAL_JOIN_CONDITION)
-						snprintf_dstring(str_p, "NATURAL ");
+						snprintf_dstring_safe(str_p, "NATURAL ");
 
 					switch(j->type)
 					{
-						case INNER_JOIN: snprintf_dstring(str_p, "INNER JOIN "); break;
-						case LEFT_JOIN:  snprintf_dstring(str_p, "LEFT JOIN ");  break;
-						case RIGHT_JOIN: snprintf_dstring(str_p, "RIGHT JOIN "); break;
-						case FULL_JOIN:  snprintf_dstring(str_p, "FULL JOIN ");  break;
-						case CROSS_JOIN: snprintf_dstring(str_p, "CROSS JOIN "); break;
+						case INNER_JOIN: snprintf_dstring_safe(str_p, "INNER JOIN "); break;
+						case LEFT_JOIN:  snprintf_dstring_safe(str_p, "LEFT JOIN ");  break;
+						case RIGHT_JOIN: snprintf_dstring_safe(str_p, "RIGHT JOIN "); break;
+						case FULL_JOIN:  snprintf_dstring_safe(str_p, "FULL JOIN ");  break;
+						case CROSS_JOIN: snprintf_dstring_safe(str_p, "CROSS JOIN "); break;
 					}
 
 					if(j->is_lateral)
-						snprintf_dstring(str_p, "LATERAL ");
+						snprintf_dstring_safe(str_p, "LATERAL ");
 
 					snprint_relation_input(str_p, &(j->input));
-					snprintf_dstring(str_p, " ");
+					snprintf_dstring_safe(str_p, " ");
 
 					switch(j->condition_type)
 					{
@@ -299,100 +302,100 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 							break;
 						case ON_EXPR_JOIN_CONDITION:
 						{
-							snprintf_dstring(str_p, "ON ");
+							snprintf_dstring_safe(str_p, "ON ");
 							snprint_sql_expr(str_p, j->on_expr);
 							break;
 						}
 						case USING_JOIN_CONDITION:
 						{
-							snprintf_dstring(str_p, "USING (");
+							snprintf_dstring_safe(str_p, "USING (");
 							for(cy_uint k = 0; k < get_element_count_arraylist(&(j->using_cols)); k++)
 							{
 								if(k != 0)
-									snprintf_dstring(str_p, ",");
-								concatenate_dstring(str_p, get_from_front_of_arraylist(&(j->using_cols), k));
+									snprintf_dstring_safe(str_p, ",");
+								concatenate_dstring_safe(str_p, get_from_front_of_arraylist(&(j->using_cols), k));
 							}
-							snprintf_dstring(str_p, ")");
+							snprintf_dstring_safe(str_p, ")");
 							break;
 						}
 					}
-					snprintf_dstring(str_p, " ");
+					snprintf_dstring_safe(str_p, " ");
 				}
 			}
 
 			if(dql->select_query.where_expr)
 			{
-				snprintf_dstring(str_p, " WHERE (");
+				snprintf_dstring_safe(str_p, " WHERE (");
 				snprint_sql_expr(str_p, dql->select_query.where_expr);
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 
 			if(get_element_count_arraylist(&(dql->select_query.group_by)) > 0)
 			{
-				snprintf_dstring(str_p, " GROUP BY ");
+				snprintf_dstring_safe(str_p, " GROUP BY ");
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.group_by)); i++)
 				{
 					if(i != 0)
-						snprintf_dstring(str_p, ",");
+						snprintf_dstring_safe(str_p, ",");
 					const sql_expression* g = get_from_front_of_arraylist(&(dql->select_query.group_by), i);
-					snprintf_dstring(str_p, "(");
+					snprintf_dstring_safe(str_p, "(");
 					snprint_sql_expr(str_p, g);
-					snprintf_dstring(str_p, ")");
+					snprintf_dstring_safe(str_p, ")");
 				}
 			}
 
 			
 			if(dql->select_query.having_expr)
 			{
-				snprintf_dstring(str_p, " HAVING (");
+				snprintf_dstring_safe(str_p, " HAVING (");
 				snprint_sql_expr(str_p, dql->select_query.having_expr);
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 
 			break;
 		}
 		case VALUES_QUERY :
 		{
-			snprintf_dstring(str_p, "VALUES ");
+			snprintf_dstring_safe(str_p, "VALUES ");
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->values_query.values)); i++)
 			{
 				if(i != 0)
-					snprintf_dstring(str_p, ",");
+					snprintf_dstring_safe(str_p, ",");
 				const arraylist* row = get_from_front_of_arraylist(&(dql->values_query.values), i);
-				snprintf_dstring(str_p, "(");
+				snprintf_dstring_safe(str_p, "(");
 				for(cy_uint j = 0; j < get_element_count_arraylist(row); j++)
 				{
 					if(j != 0)
-						snprintf_dstring(str_p, ",");
+						snprintf_dstring_safe(str_p, ",");
 					const sql_expression* expr = get_from_front_of_arraylist(row, j);
 					if(expr == NULL)
-						snprintf_dstring(str_p, "DEFAULT");
+						snprintf_dstring_safe(str_p, "DEFAULT");
 					else
 						snprint_sql_expr(str_p, expr);
 				}
-				snprintf_dstring(str_p, ")");
+				snprintf_dstring_safe(str_p, ")");
 			}
 			break;
 		}
 		case SET_OPERATION :
 		{
-			snprintf_dstring(str_p, "( ");
-			snprintf_dstring(str_p, "(");snprint_dql(str_p, dql->set_operation.left);snprintf_dstring(str_p, ")");
+			snprintf_dstring_safe(str_p, "( ");
+			snprintf_dstring_safe(str_p, "(");snprint_dql(str_p, dql->set_operation.left);snprintf_dstring_safe(str_p, ")");
 			switch(dql->set_operation.op_type)
 			{
 				case SQL_SET_INTERSECT :
 				{
-					snprintf_dstring(str_p, " INTERSECT");
+					snprintf_dstring_safe(str_p, " INTERSECT");
 					break;
 				}
 				case SQL_SET_UNION :
 				{
-					snprintf_dstring(str_p, " UNION");
+					snprintf_dstring_safe(str_p, " UNION");
 					break;
 				}
 				case SQL_SET_EXCEPT :
 				{
-					snprintf_dstring(str_p, " EXCEPT");
+					snprintf_dstring_safe(str_p, " EXCEPT");
 					break;
 				}
 			}
@@ -400,52 +403,52 @@ void snprint_dql(dstring* str_p, const sql_dql* dql)
 			{
 				case SQL_RESULT_SET_DISTINCT :
 				{
-					snprintf_dstring(str_p, " DISTINCT");
+					snprintf_dstring_safe(str_p, " DISTINCT");
 					break;
 				}
 				case SQL_RESULT_SET_ALL :
 				{
-					snprintf_dstring(str_p, " ALL");
+					snprintf_dstring_safe(str_p, " ALL");
 					break;
 				}
 			}
-			snprintf_dstring(str_p, " (");snprint_dql(str_p, dql->set_operation.right);snprintf_dstring(str_p, ")");
-			snprintf_dstring(str_p, " )");
+			snprintf_dstring_safe(str_p, " (");snprint_dql(str_p, dql->set_operation.right);snprintf_dstring_safe(str_p, ")");
+			snprintf_dstring_safe(str_p, " )");
 			break;
 		}
 	}
 
 	if(get_element_count_arraylist(&(dql->ordered_by)) > 0)
 	{
-		snprintf_dstring(str_p, " ORDER BY ");
+		snprintf_dstring_safe(str_p, " ORDER BY ");
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
 		{
 			if(i != 0)
-				snprintf_dstring(str_p, ",");
+				snprintf_dstring_safe(str_p, ",");
 			const order_by* o = get_from_front_of_arraylist(&(dql->ordered_by), i);
-			snprintf_dstring(str_p, "(");
+			snprintf_dstring_safe(str_p, "(");
 			snprint_sql_expr(str_p, o->ordering_expr);
-			snprintf_dstring(str_p, ") %s", ((o->dir == ORDER_BY_ASC) ? "ASC" : "DESC"));
+			snprintf_dstring_safe(str_p, ") %s", ((o->dir == ORDER_BY_ASC) ? "ASC" : "DESC"));
 		}
 	}
 
 	if(dql->offset_expr)
 	{
-		snprintf_dstring(str_p, " OFFSET (");
+		snprintf_dstring_safe(str_p, " OFFSET (");
 		snprint_sql_expr(str_p, dql->offset_expr);
-		snprintf_dstring(str_p, ")");
+		snprintf_dstring_safe(str_p, ")");
 	}
 
 	if(dql->limit_expr)
 	{
-		snprintf_dstring(str_p, " LIMIT (");
+		snprintf_dstring_safe(str_p, " LIMIT (");
 		snprint_sql_expr(str_p, dql->limit_expr);
-		snprintf_dstring(str_p, ")");
+		snprintf_dstring_safe(str_p, ")");
 	}
 
 	if(get_element_count_arraylist(&(dql->with_ctes)) > 0)
 	{
-		snprintf_dstring(str_p, ")");
+		snprintf_dstring_safe(str_p, ")");
 	}
 }
 
