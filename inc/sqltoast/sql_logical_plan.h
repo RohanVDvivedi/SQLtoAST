@@ -149,7 +149,7 @@ enum logical_plan_error
 };
 
 // sql must be DQL or DML
-logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error);
+logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
 
 void delete_logical_query_plan(logical_query_plan* lqp_p);
 

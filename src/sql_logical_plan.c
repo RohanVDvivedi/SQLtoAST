@@ -20,6 +20,8 @@
 #include<sqltoast/sql_expression_iter.h>
 #include<sqltoast/sql_expression_clone.h>
 
+#include<cutlery/cutlery_math.h>
+
 #include<stdlib.h>
 
 static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_vp)
@@ -42,8 +44,84 @@ static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
 static void delete_logical_operator(logical_operator* lo_p);
 static void delete_logical_plan(logical_plan* lp_p);
 
+typedef struct find_all_aggregates_from_expr_context find_all_aggregates_from_expr_context;
+struct find_all_aggregates_from_expr_context
+{
+	cy_uint actual_depth;
+	cy_uint aggregate_depth;
+	cy_uint max_aggregate_depth;
+	arraylist* aggregates_found;
+	const schema_query_interface* sqi;
+	int* error;
+};
+
+static traversal_status find_all_aggregates_from_expr_pre_order_callback(const sql_expression* expr, void* context)
+{
+	find_all_aggregates_from_expr_context* faafec = context;
+
+	int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
+
+	if(func_type == 0)
+	{
+		(*(faafec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
+		return EXIT_ITERATION;
+	}
+
+	faafec->actual_depth++;
+
+	if(func_type == AGGREGATE_FUNCTION)
+	{
+		faafec->aggregate_depth++;
+		faafec->max_aggregate_depth = max(faafec->max_aggregate_depth, faafec->aggregate_depth);
+
+		if(is_full_arraylist(faafec->aggregates_found) && !expand_arraylist(faafec->aggregates_found))
+			push_back_to_arraylist(faafec->aggregates_found, expr);
+	}
+
+	return CONTINUE_ITERATION;
+}
+
+static void find_all_aggregates_from_expr_post_order_callback(const sql_expression* expr, void* context)
+{
+	find_all_aggregates_from_expr_context* faafec = context;
+
+	int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
+
+	if(func_type == AGGREGATE_FUNCTION)
+		faafec->aggregate_depth--;
+
+	faafec->actual_depth--;
+}
+
+static int find_all_aggregates_from_expr(sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_found)
+{
+	int error = 0;
+	initialize_arraylist(aggregates_found, 0);
+	find_all_aggregates_from_expr_context faafec = {
+		.actual_depth = 0,
+		.aggregate_depth = 0,
+		.max_aggregate_depth = 0,
+		.aggregates_found = aggregates_found,
+		.sqi = sqi,
+		.error = &error,
+	};
+
+	iterate_over_sql_expr(expr, find_all_aggregates_from_expr_pre_order_callback, find_all_aggregates_from_expr_post_order_callback, &faafec);
+	if(error)
+	{
+		deinitialize_arraylist(aggregates_found);
+		return error;
+	}
+	if(faafec.max_aggregate_depth > 1)
+	{
+		deinitialize_arraylist(aggregates_found);
+		return LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
+	}
+	return LOGICAL_PLAN_SUCCESS;
+}
+
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
-static void get_logical_query_plan_for_dql(const sql_dql* dql, schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
+static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
 {
 	// if lqp_p is NULL, create it
 	if((*lp_pp) == NULL)
@@ -121,7 +199,7 @@ static void get_logical_query_plan_for_dql(const sql_dql* dql, schema_query_inte
 	}
 }
 
-logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error)
+logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error)
 {
 	logical_query_plan* lqp_p = malloc(sizeof(logical_query_plan));
 
