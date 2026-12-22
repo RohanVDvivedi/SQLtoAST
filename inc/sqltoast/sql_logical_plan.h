@@ -5,6 +5,8 @@
 #include<sqltoast/sql_logical_tuple_def.h>
 
 #include<cutlery/dstring.h>
+#include<cutlery/arraylist.h>
+#include<cutlery/hashmap.h>
 
 #define EXPRESSIONED_FUNCTION 1
 #define AGGREGATE_FUNCTION    2
@@ -97,7 +99,7 @@ struct logical_operator
 	{
 		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
 		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions wholse variables pointing to attributes in input_operator's output_def
-		aggregation_info aggregation_info;			// type = AGGREGATION_LOGI_OP
+		aggregation_info agg_info;					// type = AGGREGATION_LOGI_OP
 		sort_info sort_info;						// type = SORT_LOGI_OP
 		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def
 		unsigned int set_op_is_all:1;				// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
@@ -115,6 +117,10 @@ struct logical_plan
 	logical_operator* parent_operator; // the parent operator whose sql_expression created a sub_query for this logical_plan, NULL for main_query and for CTE
 
 	arraylist operators; // logical_operators linked to each other
+
+	// -------
+
+	bstnode embed_node_by_cte_name;
 };
 
 typedef struct logical_query_plan logical_query_plan;
@@ -144,6 +150,6 @@ enum logical_plan_error
 // sql must be DQL or DML
 logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, schema_query_interface* sqi, logical_plan_error* error);
 
-void delete_logical_query_plan(logical_operator* root);
+void delete_logical_query_plan(logical_query_plan* lqp_p);
 
 #endif
