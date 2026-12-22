@@ -193,7 +193,7 @@ void delete_clone_sql_expr(sql_expression* expr)
 		case SQL_BITNOT :
 		case SQL_LOGNOT :
 		{
-			delete_sql_expr(expr->unary_of);
+			delete_clone_sql_expr(expr->unary_of);
 			break;
 		}
 
@@ -214,8 +214,8 @@ void delete_clone_sql_expr(sql_expression* expr)
 		case SQL_LIKE :
 		case SQL_IS :
 		{
-			delete_sql_expr(expr->left);
-			delete_sql_expr(expr->right);
+			delete_clone_sql_expr(expr->left);
+			delete_clone_sql_expr(expr->right);
 			break;
 		}
 
@@ -226,9 +226,9 @@ void delete_clone_sql_expr(sql_expression* expr)
 		case SQL_EQ :
 		case SQL_NEQ :
 		{
-			delete_sql_expr(expr->left);
+			delete_clone_sql_expr(expr->left);
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
-				delete_sql_expr(expr->right);
+				delete_clone_sql_expr(expr->right);
 			/*else // not to be done for a clone
 				delete_dql(expr->right_sub_query);*/
 			break;
@@ -236,9 +236,9 @@ void delete_clone_sql_expr(sql_expression* expr)
 
 		case SQL_BTWN :
 		{
-			delete_sql_expr(expr->btwn_input);
-			delete_sql_expr(expr->bounds[0]);
-			delete_sql_expr(expr->bounds[1]);
+			delete_clone_sql_expr(expr->btwn_input);
+			delete_clone_sql_expr(expr->bounds[0]);
+			delete_clone_sql_expr(expr->bounds[1]);
 			break;
 		}
 
@@ -250,7 +250,7 @@ void delete_clone_sql_expr(sql_expression* expr)
 		case SQL_CONCAT_FLAT :
 		{
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->expr_list)); i++)
-				delete_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->expr_list), i));
+				delete_clone_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->expr_list), i));
 			deinitialize_arraylist(&(expr->expr_list));
 			break;
 		}
@@ -260,8 +260,8 @@ void delete_clone_sql_expr(sql_expression* expr)
 			/*if(expr->in_sub_query) // not to be done for a clone
 				delete_dql(expr->in_sub_query);*/
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->in_expr_list)); i++)
-				delete_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->in_expr_list), i));
-			delete_sql_expr(expr->in_input);
+				delete_clone_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->in_expr_list), i));
+			delete_clone_sql_expr(expr->in_input);
 			deinitialize_arraylist(&(expr->in_expr_list));
 			break;
 		}
@@ -292,14 +292,14 @@ void delete_clone_sql_expr(sql_expression* expr)
 		{
 			deinit_dstring(&(expr->func_name));
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->param_expr_list)); i++)
-				delete_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->param_expr_list), i));
+				delete_clone_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->param_expr_list), i));
 			deinitialize_arraylist(&(expr->param_expr_list));
 			break;
 		}
 
 		case SQL_CAST :
 		{
-			delete_sql_expr(expr->cast_expr);
+			delete_clone_sql_expr(expr->cast_expr);
 			/*delete_sql_type(expr->cast_type);*/ // not to be done for a clone
 			break;
 		}
@@ -314,21 +314,21 @@ void delete_clone_sql_expr(sql_expression* expr)
 		case SQL_CASE :
 		{
 			if(expr->case_expr)
-				delete_sql_expr(expr->case_expr);
+				delete_clone_sql_expr(expr->case_expr);
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->when_exprs)); i++)
 			{
 				sql_expression* x = (sql_expression*) get_from_front_of_arraylist(&(expr->when_exprs), i);
-				delete_sql_expr(x);
+				delete_clone_sql_expr(x);
 			}
 			deinitialize_arraylist(&(expr->when_exprs));
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->then_exprs)); i++)
 			{
 				sql_expression* x = (sql_expression*) get_from_front_of_arraylist(&(expr->then_exprs), i);
-				delete_sql_expr(x);
+				delete_clone_sql_expr(x);
 			}
 			deinitialize_arraylist(&(expr->then_exprs));
 			if(expr->else_expr)
-				delete_sql_expr(expr->else_expr);
+				delete_clone_sql_expr(expr->else_expr);
 			break;
 		}
 	}
