@@ -334,3 +334,37 @@ void delete_clone_sql_expr(sql_expression* expr)
 	}
 	free(expr);
 }
+
+typedef struct pre_order_namer_context pre_order_namer_context;
+struct pre_order_namer_context
+{
+	cy_uint current_index;
+	const arraylist* pre_ordered_exprs;
+	const dstring* pre_ordered_names;
+};
+
+static sql_expression* pre_order_naming_clone(void* custom_clone_context, const sql_expression* expr)
+{
+	pre_order_namer_context* ponc = custom_clone_context;
+
+	if(ponc->current_index >= get_element_count_arraylist(ponc->pre_ordered_exprs))
+		return NULL;
+
+	if(get_from_front_of_arraylist(ponc->pre_ordered_exprs, ponc->current_index) != expr)
+		return NULL;
+
+	dstring renamed_name;
+	if(!init_copy_dstring(&renamed_name, &(ponc->pre_ordered_names[ponc->current_index])))
+		exit(-1);
+	sql_expression* clone_expr = new_valued_sql_expr(SQL_VAR, renamed_name);
+
+	ponc->current_index++;
+
+	return clone_expr;
+}
+
+sql_expression* clone_sql_expr_from_pre_ordered_naming_list(const sql_expression* expr, const arraylist* pre_ordered_exprs, const dstring* pre_ordered_names)
+{
+	pre_order_namer_context ponc = {.current_index = 0, pre_ordered_exprs = pre_ordered_exprs, .pre_ordered_names = pre_ordered_names};
+	return clone_sql_expr(expr, &ponc, pre_order_naming_clone);
+}

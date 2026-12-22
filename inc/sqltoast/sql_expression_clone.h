@@ -9,4 +9,8 @@
 sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_context, sql_expression* (*custom_clone_sql_expr)(void* custom_clone_context, const sql_expression* expr));
 void delete_clone_sql_expr(sql_expression* expr);
 
+// pre_ordered_exprs is an arraylist of sql_expression-s acquired/accumulated from modes making up expr in their pre-order-traversal order
+// pre_ordered_names is an barebones c-array of their new named variables to use them instead, and that too in the same order as pre_ordered_exprs
+sql_expression* clone_sql_expr_from_pre_ordered_naming_list(const sql_expression* expr, const arraylist* pre_ordered_exprs, const dstring* pre_ordered_names);
+
 #endif
