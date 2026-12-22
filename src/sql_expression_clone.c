@@ -1,5 +1,7 @@
 #include<sqltoast/sql_expression_clone.h>
 
+#include<cutlery/cutlery_math.h>
+
 #include<stdlib.h>
 
 sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_context, sql_expression* (*custom_clone_sql_expr)(void* custom_clone_context, const sql_expression* expr))
@@ -33,7 +35,9 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 		case SQL_DIV :
 		case SQL_MOD :
 		{
-			return new_binary_sql_expr(expr->type, clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr), clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr));
+			sql_expression* left_clone = clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr);
+			sql_expression* right_clone = clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr);
+			return new_binary_sql_expr(expr->type, left_clone, right_clone);
 		}
 
 		case SQL_GT :
@@ -43,10 +47,14 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 		case SQL_EQ :
 		case SQL_NEQ :
 		{
+			sql_expression* left_clone = clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr);
 			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
-				return new_compare_sql_expr(expr->type, expr->cmp_rhs_quantfier, clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr), clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr));
+			{
+				sql_expression* right_clone = clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr);
+				return new_compare_sql_expr(expr->type, expr->cmp_rhs_quantfier, left_clone, right_clone);
+			}
 			else
-				return new_compare_sql_expr(expr->type, expr->cmp_rhs_quantfier, clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr), expr->right_sub_query); // right_sub_query is just copied and not clone
+				return new_compare_sql_expr(expr->type, expr->cmp_rhs_quantfier, left_clone, expr->right_sub_query); // right_sub_query is just copied and not clone
 		}
 
 		case SQL_BITAND :
@@ -61,12 +69,17 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 		case SQL_LIKE :
 		case SQL_IS :
 		{
-			return new_binary_sql_expr(expr->type, clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr), clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr));
+			sql_expression* left_clone = clone_sql_expr(expr->left, custom_clone_context, custom_clone_sql_expr);
+			sql_expression* right_clone = clone_sql_expr(expr->right, custom_clone_context, custom_clone_sql_expr);
+			return new_binary_sql_expr(expr->type, left_clone, right_clone);
 		}
 
 		case SQL_BTWN :
 		{
-			return new_between_sql_expr(clone_sql_expr(expr->btwn_input, custom_clone_context, custom_clone_sql_expr), clone_sql_expr(expr->bounds[0], custom_clone_context, custom_clone_sql_expr), clone_sql_expr(expr->bounds[1], custom_clone_context, custom_clone_sql_expr));
+			sql_expression* btwn_input_clone = clone_sql_expr(expr->btwn_input, custom_clone_context, custom_clone_sql_expr);
+			sql_expression* bounds_0_clone = clone_sql_expr(expr->bounds[0], custom_clone_context, custom_clone_sql_expr);
+			sql_expression* bounds_1_clone = clone_sql_expr(expr->bounds[1], custom_clone_context, custom_clone_sql_expr);
+			return new_between_sql_expr(btwn_input_clone, bounds_0_clone, bounds_1_clone);
 		}
 
 		case SQL_ADD_FLAT :
@@ -87,11 +100,14 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 
 		case SQL_IN :
 		{
+			sql_expression* in_input_clone = clone_sql_expr(expr->in_input, custom_clone_context, custom_clone_sql_expr);
+
 			if(expr->in_sub_query != NULL)
 			{
 				arraylist cloned_expr_list;
 				initialize_arraylist(&cloned_expr_list, 0);
-				return new_in_sql_expr(clone_sql_expr(expr->in_input, custom_clone_context, custom_clone_sql_expr), expr->in_sub_query, cloned_expr_list);
+
+				return new_in_sql_expr(in_input_clone, expr->in_sub_query, cloned_expr_list);
 			}
 			else
 			{
@@ -101,7 +117,7 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->in_expr_list)); i++)
 					insert_in_expr_list(&cloned_expr_list, clone_sql_expr(get_from_front_of_arraylist(&(expr->in_expr_list), i), custom_clone_context, custom_clone_sql_expr));
 
-				return new_in_sql_expr(clone_sql_expr(expr->in_input, custom_clone_context, custom_clone_sql_expr), NULL, cloned_expr_list);
+				return new_in_sql_expr(in_input_clone, NULL, cloned_expr_list);
 			}
 		}
 
@@ -164,17 +180,26 @@ sql_expression* clone_sql_expr(const sql_expression* expr, void* custom_clone_co
 
 		case SQL_CASE :
 		{
+			sql_expression* case_expr_clone = clone_sql_expr(expr->case_expr, custom_clone_context, custom_clone_sql_expr);
+
 			arraylist cloned_when_exprs;
 			initialize_expr_list(&cloned_when_exprs);
-			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->when_exprs)); i++)
-				insert_in_expr_list(&cloned_when_exprs, clone_sql_expr(get_from_front_of_arraylist(&(expr->when_exprs), i), custom_clone_context, custom_clone_sql_expr));
 
 			arraylist cloned_then_exprs;
 			initialize_expr_list(&cloned_then_exprs);
-			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->then_exprs)); i++)
-				insert_in_expr_list(&cloned_then_exprs, clone_sql_expr(get_from_front_of_arraylist(&(expr->then_exprs), i), custom_clone_context, custom_clone_sql_expr));
 
-			return new_case_sql_expr(clone_sql_expr(expr->case_expr, custom_clone_context, custom_clone_sql_expr), cloned_when_exprs, cloned_then_exprs, clone_sql_expr(expr->else_expr, custom_clone_context, custom_clone_sql_expr));
+			for(cy_uint i = 0; i < max(get_element_count_arraylist(&(expr->when_exprs)), get_element_count_arraylist(&(expr->then_exprs))); i++)
+			{
+				if(i < get_element_count_arraylist(&(expr->when_exprs)))
+					insert_in_expr_list(&cloned_when_exprs, clone_sql_expr(get_from_front_of_arraylist(&(expr->when_exprs), i), custom_clone_context, custom_clone_sql_expr));
+
+				if(i < get_element_count_arraylist(&(expr->then_exprs)))
+					insert_in_expr_list(&cloned_then_exprs, clone_sql_expr(get_from_front_of_arraylist(&(expr->then_exprs), i), custom_clone_context, custom_clone_sql_expr));
+			}
+
+			sql_expression* else_expr_clone = clone_sql_expr(expr->else_expr, custom_clone_context, custom_clone_sql_expr);
+
+			return new_case_sql_expr(case_expr_clone, cloned_when_exprs, cloned_then_exprs, else_expr_clone);
 		}
 	}
 
