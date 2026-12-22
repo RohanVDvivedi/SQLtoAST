@@ -36,7 +36,6 @@ static void delete_logical_plan(logical_plan* lp_p);
 typedef struct find_all_aggregates_from_expr_context find_all_aggregates_from_expr_context;
 struct find_all_aggregates_from_expr_context
 {
-	cy_uint actual_depth;
 	cy_uint aggregate_depth;
 	cy_uint max_aggregate_depth;
 	arraylist* aggregates_found;
@@ -145,7 +144,7 @@ static int find_all_variables_from_expr(sql_expression* expr, arraylist* variabl
 
 // create an intermediate variable query variable name for the intermediate tuple from query plan
 
-void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
+static void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
 {
 	init_empty_dstring(interim_variable_name, 0);
 	snprintf_dstring(interim_variable_name, "%s_%"PRIu64, prefix, lqp_p->interim_var_counter++);
@@ -156,6 +155,8 @@ void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
 static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
 {
+	(*error) = LOGICAL_PLAN_SUCCESS;
+
 	// if lqp_p is NULL, create it
 	if((*lp_pp) == NULL)
 	{
@@ -255,6 +256,8 @@ static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
 
 logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error)
 {
+	(*error) = LOGICAL_PLAN_SUCCESS;
+
 	logical_query_plan* lqp_p = malloc(sizeof(logical_query_plan));
 
 	lqp_p->main_query = NULL;
@@ -304,13 +307,15 @@ static void notify_delete_logical_plan(void* resource_p, const void* data_p)
 
 static void delete_logical_operator(logical_operator* lo_p)
 {
-	delete_logical_tuple_def(lo_p->output_def);
+	if(lo_p->output_def != NULL)
+		delete_logical_tuple_def(lo_p->output_def);
 
 	switch(lo_p->type)
 	{
 		case SELECTION_LOGI_OP :
 		{
-			delete_clone_sql_expr(lo_p->selection_expr);
+			if(lo_p->selection_expr != NULL)
+				delete_clone_sql_expr(lo_p->selection_expr);
 			break;
 		}
 		case PROJECTION_LOGI_OP :
@@ -337,13 +342,15 @@ static void delete_logical_operator(logical_operator* lo_p)
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
 		{
-			delete_clone_sql_expr(lo_p->join_expr);
+			if(lo_p->join_expr != NULL)
+				delete_clone_sql_expr(lo_p->join_expr);
 			break;
 		}
 		case OFFSET_LOGI_OP :
 		case LIMIT_LOGI_OP :
 		{
-			delete_clone_sql_expr(lo_p->count_expr);
+			if(lo_p->count_expr != NULL)
+				delete_clone_sql_expr(lo_p->count_expr);
 			break;
 		}
 		default :

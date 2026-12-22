@@ -133,7 +133,7 @@ struct logical_query_plan
 
 	arraylist sub_queries; // need references to delete them
 
-	uint64_t interim_var_counter; // starts with 7 and increments forever
+	uint64_t interim_var_counter; // starts with 1 and increments forever
 };
 
 typedef enum logical_plan_error logical_plan_error;
