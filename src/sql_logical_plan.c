@@ -297,6 +297,8 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 			lo_p->count_expr = NULL;
 			break;
 		}
+		default :
+			break;
 	}
 
 	lo_p->output_def = output_def;
@@ -336,9 +338,27 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 
 // get/create logical plan for the given logical query plan recursively
 
-static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
+static logical_operator* porocess_logical_planning_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
 
-static logical_operator* get_logical_query_plan_for_relation_input(const relation_input* ri_p, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
+// must be called only after the parent_operator containing these sub_queries is completely ready
+void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
+{
+	for(cy_uint i = 0 ; i < get_element_count_arraylist(sub_queries); i++)
+	{
+		sql_dql* sub_query = (sql_dql*) get_from_front_of_arraylist(sub_queries, i);
+		logical_plan* lp_p = get_new_logical_plan(&get_dstring_pointing_to_literal_cstring(""), NULL);
+		lp_p->parent_operator = parent_operator;
+		if(is_full_arraylist(&(lqp_p->sub_queries)) && !expand_arraylist(&(lqp_p->sub_queries)))
+			exit(-1);
+		push_back_to_arraylist(&(lqp_p->sub_queries), lp_p);
+
+		porocess_logical_planning_for_dql(sub_query, sqi, error, lp_p, lqp_p);
+		if(*error)
+			return;
+	}
+}
+
+static logical_operator* process_logical_planning_for_relation_input(const relation_input* ri_p, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
 {
 	logical_operator* lo_out_p = NULL;
 
@@ -360,7 +380,7 @@ static logical_operator* get_logical_query_plan_for_relation_input(const relatio
 		}
 		case SUB_QUERY :
 		{
-			lo_out_p = get_logical_query_plan_for_dql(ri_p->sub_query, sqi, error, lp_p, lqp_p);
+			lo_out_p = porocess_logical_planning_for_dql(ri_p->sub_query, sqi, error, lp_p, lqp_p);
 			if(*error)
 				return NULL;
 			break;
@@ -401,7 +421,7 @@ static logical_operator* get_logical_query_plan_for_relation_input(const relatio
 
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
 // returns as output for the last output operator for this partial query plan, and it should exist in the lp_pp if that is returned non-NULL
-static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
+static logical_operator* porocess_logical_planning_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
 {
 	(*error) = LOGICAL_PLAN_SUCCESS;
 
@@ -412,11 +432,11 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 		case SET_OPERATION :
 		{
 			{
-				logical_operator* left_input_op = get_logical_query_plan_for_dql(dql->set_operation.left, sqi, error, lp_p, lqp_p);
+				logical_operator* left_input_op = porocess_logical_planning_for_dql(dql->set_operation.left, sqi, error, lp_p, lqp_p);
 				if(*error)
 					return NULL;
 
-				logical_operator* right_input_op = get_logical_query_plan_for_dql(dql->set_operation.right, sqi, error, lp_p, lqp_p);
+				logical_operator* right_input_op = porocess_logical_planning_for_dql(dql->set_operation.right, sqi, error, lp_p, lqp_p);
 				if(*error)
 					return NULL;
 
@@ -543,7 +563,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 
 			// then main query, use cte-s by name to reference output_def from it when needed
 			lqp_p->main_query = get_new_logical_plan(&get_dstring_pointing_to_literal_cstring(""), NULL);
-			get_logical_query_plan_for_dql(sql->dql_query, sqi, error, lqp_p->main_query, lqp_p);
+			porocess_logical_planning_for_dql(sql->dql_query, sqi, error, lqp_p->main_query, lqp_p);
 			if((*error) != LOGICAL_PLAN_SUCCESS)
 			{
 				delete_logical_query_plan(lqp_p);
