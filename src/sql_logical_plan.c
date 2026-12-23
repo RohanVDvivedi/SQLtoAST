@@ -142,6 +142,52 @@ static int find_all_variables_from_expr(sql_expression* expr, arraylist* variabl
 	return LOGICAL_PLAN_SUCCESS;
 }
 
+// utility toolkit to find sub_query references below
+
+typedef struct find_all_sub_query_from_expr_context find_all_sub_query_from_expr_context;
+struct find_all_sub_query_from_expr_context
+{
+	arraylist* sub_queries_found;
+};
+
+static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const sql_expression* expr, void* context)
+{
+	find_all_sub_query_from_expr_context* fasfec = context;
+
+	if(expr->type == SQL_EXISTS || expr->type == SQL_SUB_QUERY)
+	{
+		if(is_full_arraylist(fasfec->sub_queries_found) && !expand_arraylist(fasfec->sub_queries_found))
+			exit(-1);
+		push_back_to_arraylist(fasfec->sub_queries_found, expr->sub_query);
+	}
+	else if(expr->type == SQL_IN)
+	{
+		if(is_full_arraylist(fasfec->sub_queries_found) && !expand_arraylist(fasfec->sub_queries_found))
+			exit(-1);
+		push_back_to_arraylist(fasfec->sub_queries_found, expr->in_sub_query);
+	}
+	else if((expr->type == SQL_GT || expr->type == SQL_GTE || expr->type == SQL_LT || expr->type == SQL_LTE || expr->type == SQL_EQ || expr->type == SQL_NEQ) && (expr->cmp_rhs_quantfier != SQL_CMP_NONE))
+	{
+		if(is_full_arraylist(fasfec->sub_queries_found) && !expand_arraylist(fasfec->sub_queries_found))
+			exit(-1);
+		push_back_to_arraylist(fasfec->sub_queries_found, expr->right_sub_query);
+	}
+
+	return CONTINUE_ITERATION;
+}
+
+static int find_all_sub_queries_from_expr(sql_expression* expr, arraylist* sub_queries_found)
+{
+	initialize_arraylist(sub_queries_found, 0);
+	find_all_sub_query_from_expr_context fasfec = {
+		.sub_queries_found = sub_queries_found,
+	};
+
+	iterate_over_sql_expr(expr, find_all_sub_queries_from_expr_pre_order_callback, NULL, &fasfec);
+
+	return LOGICAL_PLAN_SUCCESS;
+}
+
 // create an intermediate variable query variable name for the intermediate tuple from query plan
 
 static void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
