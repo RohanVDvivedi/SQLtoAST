@@ -518,7 +518,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		}
 		case SELECT_QUERY :
 		{
-			if(dql->select_query.has_base_input)
+			if(!dql->select_query.has_base_input)
 			{
 				(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
 				lo_out_p = NULL;
@@ -561,15 +561,37 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						}
 						case ON_EXPR_JOIN_CONDITION :
 						{
-							// get aggregates and variables from join_expr
+							// get aggregates from join_expr
+							arraylist aggregates;
+							int agg_err = find_all_aggregates_from_expr(jw->on_expr, sqi, &aggregates);
+							if(agg_err)
+							{
+								(*error) = agg_err;
+								return NULL;
+							}
 
-							// aggregates must be 0
+							// aggregates must be 0 (a join condition can not contain aggregate functions)
+							if(get_element_count_arraylist(&aggregates) > 0)
+							{
+								deinitialize_arraylist(&aggregates);
+								(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+								return NULL;
+							}
+							deinitialize_arraylist(&aggregates);
 
-							// variables must all be unambiguously referenced in a dstring array
-
-							// clone the join expr
+							// clone the join expr, with its variables unambiguously referenced against the join's inputs
+							join_op->join_expr = clone_sql_expression_using_unambiguous_variable_names(jw->on_expr, join_op, error);
+							if((*error))
+								return NULL;
 
 							// find out all sub_queries in join_expr, process them in the list using the above function
+							arraylist sub_queries;
+							initialize_arraylist(&sub_queries, 0);
+							collect_all_sub_queries_from_expr(jw->on_expr, &sub_queries);
+							process_logical_planning_for_sub_queries_of_operator(join_op, &sub_queries, sqi, error, lqp_p);
+							deinitialize_arraylist(&sub_queries);
+							if((*error))
+								return NULL;
 
 							break;
 						}
