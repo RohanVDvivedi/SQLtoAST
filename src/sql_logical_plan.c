@@ -519,7 +519,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					deinit_dstring(&interim_join_op_name);
 					join_op->left_input_operator = left_input_op;
 					join_op->right_input_operator = right_input_op;
-					push_back_all_from_logical_tuple_def(join_op->output_def, left_input_op->output_def, 1);
+					push_back_all_from_logical_tuple_def(join_op->output_def, left_input_op->output_def, (i == 0)); // left needs tagging only on first join
 					push_back_all_from_logical_tuple_def(join_op->output_def, right_input_op->output_def, 1);
 
 					switch(jw->condition_type)
@@ -545,13 +545,13 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						}
 						case USING_JOIN_CONDITION :
 						{
-							// create custom join_expr on selected columns after they are sure to exist on both sides
-							break;
+							(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+							return NULL;
 						}
 						case NATURAL_JOIN_CONDITION :
 						{
-							// create custom join_expr on intersecting columns
-							break;
+							(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+							return NULL;
 						}
 					}
 
