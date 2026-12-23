@@ -200,7 +200,8 @@ static void get_interim_variable_name_for_logical_query_plan(dstring* interim_va
 // get/create logical plan for the given logical query plan recursively
 
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
-static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
+// returns as output for the last output operator for this partial query plan
+static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
 {
 	(*error) = LOGICAL_PLAN_SUCCESS;
 
@@ -274,6 +275,8 @@ static void get_logical_query_plan_for_dql(const sql_dql* dql, const schema_quer
 			// if has offet clause, create it
 
 			// if has limit clause, create it
+
+			// process collected sub_queries, and process them right away
 
 			break;
 		}
