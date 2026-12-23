@@ -253,6 +253,7 @@ static sql_expression* clone_sql_expression_using_unambiguous_variable_names(con
 			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
 			for(cy_uint j = 0; j < i; j++)
 				deinit_dstring(&(unambiguous_variable_names[j]));
+			free(unambiguous_variable_names);
 			deinitialize_arraylist(&variables_in_original_expr);
 			return NULL;
 		}
@@ -262,6 +263,7 @@ static sql_expression* clone_sql_expression_using_unambiguous_variable_names(con
 
 	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
 		deinit_dstring(&(unambiguous_variable_names[i]));
+	free(unambiguous_variable_names);
 	deinitialize_arraylist(&variables_in_original_expr);
 
 	return cloned_expr;
