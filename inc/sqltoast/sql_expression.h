@@ -168,7 +168,7 @@ struct sql_expression
 
 			// value that this parameter got resolved into
 			// this is left NULL by the parser
-			const sql_expression* parameter_resolution; // this attribute will not be owned by the sql_expression and you have to do all the work of setting and free it later
+			sql_expression* parameter_resolution; // this attribute will not be owned by the sql_expression and you have to do all the work of setting and free it later
 		};
 
 		// for sql_function
@@ -254,6 +254,9 @@ sql_expression* flatten_similar_associative_operators_in_sql_expression(sql_expr
 void snprint_sql_expr(dstring* str_p, const sql_expression* expr);
 
 int are_equal_sql_expr(const sql_expression* expr1, const sql_expression* expr2);
+
+// make modify and compute merkle hash on the objects
+int are_equal_sql_expr2(sql_expression* expr1, sql_expression* expr2);
 
 void delete_sql_expr(sql_expression* expr);
 

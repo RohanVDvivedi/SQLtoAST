@@ -9,8 +9,6 @@
 typedef struct sql_expression_hashed_entry sql_expression_hashed_entry;
 struct sql_expression_hashed_entry
 {
-	cy_uint hash_value;
-
 	sql_expression* key_expr;
 	unsigned int owns_key_expr:1;
 	unsigned int is_key_expr_cloned:1;
