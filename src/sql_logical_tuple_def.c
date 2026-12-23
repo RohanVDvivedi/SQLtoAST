@@ -201,3 +201,17 @@ void delete_logical_tuple_def(logical_tuple_def* ltd_p)
 	deinitialize_hashmap(&(ltd_p->attr_defs_by_name));
 	free(ltd_p);
 }
+
+logical_tuple_def* get_intersecting_attributes_for_logical_tuple_defs(const dstring* name, const logical_tuple_def* ltd1_p, const logical_tuple_def* ltd2_p)
+{
+	logical_tuple_def* ltd_p = get_new_logical_tuple_def(name, get_attrs_count_in_logical_tuple_def(ltd1_p));
+
+	for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(ltd1_p); i++)
+	{
+		logical_attr_def* cand_p = get_attr_def_by_position_from_logical_tuple_def(ltd1_p, i);
+		if(get_attr_def_by_name_from_logical_tuple_def(ltd2_p, cand_p->name) != NULL)
+			push_back_new_attr_in_logical_tuple_def(ltd_p, cand_p->name);
+	}
+
+	return ltd_p;
+}
