@@ -256,7 +256,7 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 		}
 		case SELECT_QUERY :
 		{
-			// decipher from table
+			// decipher from table, this is where the first initialization of the lo_out_p has to be done, every subsequent operator uses it as input and reset's it to self
 
 			// decipher joins too one by one, concat their outputs one after other
 
@@ -269,6 +269,8 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 				// make projection operator for final output
 			// else
 				// analyze all of above if block operators and the ones in order by clause, to see if they have aggregation function call and decide if aggregation having and last projection are needed or not
+
+			// note: if it has group-by or any aggregate call, then latter operators can only access group-by key attributes or aggregate functions on all the columns
 
 			// if has order by clause, create it
 
