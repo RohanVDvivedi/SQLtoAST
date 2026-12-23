@@ -176,9 +176,8 @@ static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const 
 	return CONTINUE_ITERATION;
 }
 
-static int find_all_sub_queries_from_expr(sql_expression* expr, arraylist* sub_queries_found)
+static int collect_all_sub_queries_from_expr(sql_expression* expr, arraylist* sub_queries_found)
 {
-	initialize_arraylist(sub_queries_found, 0);
 	find_all_sub_query_from_expr_context fasfec = {
 		.sub_queries_found = sub_queries_found,
 	};
