@@ -102,7 +102,7 @@ struct logical_operator
 	union
 	{
 		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
-		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions wholse variables pointing to attributes in input_operator's output_def
+		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions whose variables pointing to attributes in input_operator's output_def
 		aggregation_info agg_info;					// type = AGGREGATION_LOGI_OP
 		sort_info sort_info;						// type = SORT_LOGI_OP
 		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def
@@ -114,6 +114,11 @@ struct logical_operator
 
 	logical_plan* parent_plan; // logical plan, that this operator is part of
 };
+
+/*
+	projection_exprs and aggregate_function_exprs both have value in the sql_expression_hashed_entry, that point to the attributes in output_def
+	and for this logical operators the value in the attributes in the output_def point to sql_expression_hashed_entry, that holds their expression that brough these output column into existence
+*/
 
 typedef struct logical_plan logical_plan;
 struct logical_plan

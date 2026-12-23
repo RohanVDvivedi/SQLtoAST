@@ -82,7 +82,7 @@ static void find_all_aggregates_from_expr_post_order_callback(const sql_expressi
 	}
 }
 
-static int find_all_aggregates_from_expr(sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_found)
+static int find_all_aggregates_from_expr(const sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_found)
 {
 	int error = 0;
 	initialize_arraylist(aggregates_found, 0);
@@ -130,7 +130,7 @@ static traversal_status find_all_variables_from_expr_pre_order_callback(const sq
 	return CONTINUE_ITERATION;
 }
 
-static int find_all_variables_from_expr(sql_expression* expr, arraylist* variables_found)
+static int find_all_variables_from_expr(const sql_expression* expr, arraylist* variables_found)
 {
 	initialize_arraylist(variables_found, 0);
 	find_all_variables_from_expr_context favfec = {
@@ -176,7 +176,7 @@ static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const 
 	return CONTINUE_ITERATION;
 }
 
-static int collect_all_sub_queries_from_expr(sql_expression* expr, arraylist* sub_queries_found)
+static int collect_all_sub_queries_from_expr(const sql_expression* expr, arraylist* sub_queries_found)
 {
 	find_all_sub_query_from_expr_context fasfec = {
 		.sub_queries_found = sub_queries_found,
@@ -199,7 +199,7 @@ static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dst
 // get referenced variable
 
 // varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
-static int reference_variable_from_operator(logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
+static int reference_variable_from_operator(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
 {
 	if(lo_p == NULL)
 		return 0;
@@ -237,6 +237,34 @@ static int reference_variable_from_operator(logical_operator* lo_p, const dstrin
 
 	// try getting it resolved by the parent operator
 	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
+}
+
+static sql_expression* clone_sql_expression_using_unambiguous_variable_names(const sql_expression* input_expr, const logical_operator* lo_p, int* error)
+{
+	arraylist variables_in_original_expr;
+	find_all_variables_from_expr(input_expr, &variables_in_original_expr);
+
+	dstring* unambiguous_variable_names = malloc(sizeof(dstring) * get_element_count_arraylist(&variables_in_original_expr));
+	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
+	{
+		const sql_expression* var_expr = get_from_front_of_arraylist(&variables_in_original_expr, i);
+		if(!reference_variable_from_operator(lo_p, &(var_expr->value), &(unambiguous_variable_names[i])))
+		{
+			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+			for(cy_uint j = 0; j < i; j++)
+				deinit_dstring(&(unambiguous_variable_names[j]));
+			deinitialize_arraylist(&variables_in_original_expr);
+			return NULL;
+		}
+	}
+
+	sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &variables_in_original_expr, unambiguous_variable_names);
+
+	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
+		deinit_dstring(&(unambiguous_variable_names[i]));
+	deinitialize_arraylist(&variables_in_original_expr);
+
+	return cloned_expr;
 }
 
 // default constructor for the logical_operator
