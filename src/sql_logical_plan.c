@@ -285,7 +285,25 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, co
 
 	lo_p->parent_plan = parent_plan;
 
+	// every operator belongs to its plan; keep it there so teardown frees it
+	if(is_full_arraylist(&(parent_plan->operators)) && !expand_arraylist(&(parent_plan->operators)))
+		exit(-1);
+	push_back_to_arraylist(&(parent_plan->operators), lo_p);
+
 	return lo_p;
+}
+
+static logical_operator_type logical_op_type_for_join(join_type jt)
+{
+	switch(jt)
+	{
+		case INNER_JOIN :  return INNER_JOIN_LOGI_OP;
+		case LEFT_JOIN :   return LEFT_JOIN_LOGI_OP;
+		case RIGHT_JOIN :  return RIGHT_JOIN_LOGI_OP;
+		case FULL_JOIN :   return FULL_JOIN_LOGI_OP;
+		case CROSS_JOIN :  return INNER_JOIN_LOGI_OP; // cross join == inner join with a NULL condition
+	}
+	return INNER_JOIN_LOGI_OP;
 }
 
 // get/create logical plan for the given logical query plan recursively
@@ -377,6 +395,7 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 		}
 	}
 
+	((sql_dql*) dql)->logical_plan = lp_p; // holder only; not cleared on failure
 	return lo_out_p;
 }
 
@@ -417,7 +436,14 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 		case DQL :
 		{
 			// start with all the cte-s
+
 			// then main query, use cte-s by name to reference output_def from it when needed
+			get_logical_query_plan_for_dql(sql->dql_query, sqi, error, &(lqp_p->main_query), NULL, lqp_p);
+			if((*error) != LOGICAL_PLAN_SUCCESS)
+			{
+				delete_logical_query_plan(lqp_p);
+				lqp_p = NULL;
+			}
 			break;
 		}
 		default :
@@ -437,6 +463,11 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 static void notify_delete_clone_sql_expr(void* resource_p, const void* data_p)
 {
 	delete_clone_sql_expr((sql_expression*)(data_p));
+}
+
+static void notify_delete_sql_expression_hashed_entry(void* resource_p, const void* data_p)
+{
+	delete_sql_expression_hashed_entry((sql_expression_hashed_entry*)(data_p));
 }
 
 // below function is not used so commented
@@ -467,13 +498,13 @@ static void delete_logical_operator(logical_operator* lo_p)
 		}
 		case PROJECTION_LOGI_OP :
 		{
-			remove_all_from_hashmap(&(lo_p->projection_exprs), &(notifier_interface){NULL, notify_delete_clone_sql_expr});
+			remove_all_from_hashmap(&(lo_p->projection_exprs), &(notifier_interface){NULL, notify_delete_sql_expression_hashed_entry});
 			deinitialize_hashmap(&(lo_p->projection_exprs));
 			break;
 		}
 		case AGGREGATION_LOGI_OP :
 		{
-			remove_all_from_hashmap(&(lo_p->agg_info.aggregate_function_exprs), &(notifier_interface){NULL, notify_delete_clone_sql_expr});
+			remove_all_from_hashmap(&(lo_p->agg_info.aggregate_function_exprs), &(notifier_interface){NULL, notify_delete_sql_expression_hashed_entry});
 			deinitialize_hashmap(&(lo_p->agg_info.aggregate_function_exprs));
 			break;
 		}

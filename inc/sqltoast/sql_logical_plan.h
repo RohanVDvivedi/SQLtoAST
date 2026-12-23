@@ -3,6 +3,7 @@
 
 #include<sqltoast/sqltoast.h>
 #include<sqltoast/sql_logical_tuple_def.h>
+#include<sqltoast/sql_expression_hashmap.h>
 
 #include<cutlery/dstring.h>
 #include<cutlery/arraylist.h>
