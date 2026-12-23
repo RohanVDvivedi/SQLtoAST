@@ -529,6 +529,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			{
 				// decipher from table
 				scanned_input = process_logical_planning_for_relation_input(&(dql->select_query.base_input), sqi, error, lp_p, lqp_p);
+				lo_out_p = scanned_input;
 				if(*error)
 					return NULL;
 
@@ -608,10 +609,12 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					}
 
 					scanned_input = join_op;
+					lo_out_p = join_op;
 				}
 			}
 
 			// resolve where expression, ensure no aggregate functions, make operator out of it
+			if(dql->select_query.where_expr != NULL)
 			{
 				dstring interim_where_op_name;
 				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_where_op_name, "wher", lqp_p);
@@ -651,9 +654,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					deinitialize_arraylist(&sub_queries);
 					if((*error))
 						return NULL;
-
-					break;
 				}
+
+				scanned_input = where_op;
+				lo_out_p = where_op;
 			}
 
 			// if has group by
