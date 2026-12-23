@@ -84,6 +84,8 @@ struct sort_info
 	// their value if NULL, means ascending, if value is not NULL it means descending
 };
 
+typedef struct logical_plan logical_plan;
+
 typedef struct logical_operator logical_operator;
 struct logical_operator
 {
@@ -107,7 +109,9 @@ struct logical_operator
 		sql_expression* count_expr;					// type = OFFSET_LOGI_OP LIMIT_LOGI_OP -> has variables pointing to output_def of parent_operator
 	};
 
-	logical_tuple_def* output_def;
+	logical_tuple_def* output_def; // output definition of all tuples output from this operator
+
+	logical_plan* parent_plan; // logical plan, that this operator is part of
 };
 
 typedef struct logical_plan logical_plan;

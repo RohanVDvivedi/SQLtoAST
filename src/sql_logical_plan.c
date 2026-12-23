@@ -190,11 +190,32 @@ static int find_all_sub_queries_from_expr(sql_expression* expr, arraylist* sub_q
 
 // create an intermediate variable query variable name for the intermediate tuple from query plan
 
-static void get_interim_variable_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
+static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, logical_query_plan* lqp_p)
 {
 	init_empty_dstring(interim_variable_name, 0);
 	if(!snprintf_dstring(interim_variable_name, "%s_%"PRIu64, prefix, lqp_p->interim_var_counter++))
 		exit(-1);
+}
+
+// get referenced variable
+
+// varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
+static int reference_variable_from_operator(logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
+{
+	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->output_def, varible_name);
+	if(lad_p != NULL)
+	{
+		init_empty_dstring(varible_unambiguous_name, 0);
+		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, &(lo_p->output_def->name), &(lad_p->name)))
+			exit(-1);
+		return 1;
+	}
+
+	if(lo_p->parent_plan->parent_operator == NULL)
+		return 0;
+
+	// try getting it resolved by the parent operator
+	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
 }
 
 // get/create logical plan for the given logical query plan recursively
