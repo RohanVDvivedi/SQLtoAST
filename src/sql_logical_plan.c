@@ -202,11 +202,14 @@ static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dst
 // varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
 static int reference_variable_from_operator(logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
 {
+	if(lo_p == NULL)
+		return 0;
+
 	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->output_def, varible_name);
 	if(lad_p != NULL)
 	{
 		init_empty_dstring(varible_unambiguous_name, 0);
-		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, &(lo_p->output_def->name), &(lad_p->name)))
+		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(lad_p->name))))
 			exit(-1);
 		return 1;
 	}
