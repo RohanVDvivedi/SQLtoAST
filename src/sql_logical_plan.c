@@ -222,7 +222,7 @@ static int reference_variable_from_operator(logical_operator* lo_p, const dstrin
 
 // default constructor for the logical_operator
 
-static logical_operator* get_new_logical_operator(logical_operator_type type, const dstring* output_def_name, logical_plan* parent_plan)
+static logical_operator* get_new_logical_operator(logical_operator_type type, logical_tuple_def* output_def, logical_plan* parent_plan)
 {
 	logical_operator* lo_p = malloc(sizeof(logical_operator));
 
@@ -280,7 +280,7 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, co
 		}
 	}
 
-	lo_p->output_def = get_new_logical_tuple_def(output_def_name, 10);
+	lo_p->output_def = output_def;
 
 	lo_p->parent_plan = parent_plan;
 
@@ -290,6 +290,16 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, co
 	push_back_to_arraylist(&(parent_plan->operators), lo_p);
 
 	return lo_p;
+}
+
+logical_plan* get_new_logical_plan(const dstring* cte_name, logical_operator* parent_operator)
+{
+	logical_plan* lp_p = malloc(sizeof(logical_plan));
+	init_copy_dstring(&(lp_p->cte_name), cte_name);
+	lp_p->parent_operator = parent_operator;
+	initialize_arraylist(&(lp_p->operators), 0);
+	initialize_bstnode(&(lp_p->embed_node_by_cte_name));
+	return lp_p;
 }
 
 static logical_operator_type logical_op_type_for_join(join_type jt)
@@ -307,23 +317,74 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 
 // get/create logical plan for the given logical query plan recursively
 
+static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
+
+static logical_operator* get_logical_query_plan_for_relation_input(const relation_input* ri_p, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
+{
+	logical_operator* lo_out_p = NULL;
+
+	switch(ri_p->type)
+	{
+		case RELATION :
+		{
+			logical_tuple_def* table_def = sqi->fetch_table_schema_by_name(&(ri_p->relation_name), sqi->schema_context);
+			if(table_def == NULL)
+			{
+				// check for finding ctes will be done later
+
+				(*error) = LOGICAL_PLAN_UNIDENTIFIED_TABLE;
+				return NULL;
+			}
+
+			lo_out_p = get_new_logical_operator(TABLE_SCAN_LOGI_OP, table_def, lp_p);
+			break;
+		}
+		case SUB_QUERY :
+		{
+			lo_out_p = get_logical_query_plan_for_dql(ri_p->sub_query, sqi, error, lp_p, lqp_p);
+			if(*error)
+				return NULL;
+			break;
+		}
+		case FUNCTION_CALL :
+		{
+			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+			return NULL;
+			break;
+		}
+	}
+
+	if(!is_empty_dstring(&(ri_p->as)))
+	{
+		logical_operator* scan_op = lo_out_p;
+		if(is_empty_arraylist(&(ri_p->columns_as)))
+		{
+			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
+			for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(scan_op->output_def); i++)
+				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(scan_op->output_def, i)->name));
+		}
+		else if(get_element_count_arraylist(&(ri_p->columns_as)) == get_attrs_count_in_logical_tuple_def(scan_op->output_def))
+		{
+			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
+			for(cy_uint i = 0; i < get_element_count_arraylist(&(ri_p->columns_as)); i++)
+				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, get_from_front_of_arraylist(&(ri_p->columns_as), i));
+		}
+		else
+		{
+			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+			return NULL;
+		}
+	}
+
+	return lo_out_p;
+}
+
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
 // returns as output for the last output operator for this partial query plan, and it should exist in the lp_pp if that is returned non-NULL
-static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
+static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p)
 {
 	(*error) = LOGICAL_PLAN_SUCCESS;
 
-	// if lqp_p is NULL, create it
-	if((*lp_pp) == NULL)
-	{
-		(*lp_pp) = malloc(sizeof(logical_plan));
-		init_empty_dstring(&((*lp_pp)->cte_name), 0);
-		(*lp_pp)->parent_operator = parent_operator;
-		initialize_arraylist(&((*lp_pp)->operators), 0); // expand when you push a new one
-		initialize_bstnode(&((*lp_pp)->embed_node_by_cte_name));
-	}
-
-	logical_plan* lp_p = (*lp_pp);
 	logical_operator* lo_out_p = NULL;
 
 	switch(dql->type)
@@ -357,8 +418,6 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 		case VALUES_QUERY :
 		{
 			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
-			delete_logical_plan((*lp_pp));
-			(*lp_pp) = NULL;
 			lo_out_p = NULL;
 			break;
 		}
@@ -437,7 +496,8 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 			// start with all the cte-s
 
 			// then main query, use cte-s by name to reference output_def from it when needed
-			get_logical_query_plan_for_dql(sql->dql_query, sqi, error, &(lqp_p->main_query), NULL, lqp_p);
+			lqp_p->main_query = get_new_logical_plan(&get_dstring_pointing_to_literal_cstring(""), NULL);
+			get_logical_query_plan_for_dql(sql->dql_query, sqi, error, lqp_p->main_query, lqp_p);
 			if((*error) != LOGICAL_PLAN_SUCCESS)
 			{
 				delete_logical_query_plan(lqp_p);
