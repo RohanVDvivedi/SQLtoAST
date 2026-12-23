@@ -379,12 +379,14 @@ static logical_operator* get_logical_query_plan_for_relation_input(const relatio
 		if(is_empty_arraylist(&(ri_p->columns_as)))
 		{
 			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
+			lo_out_p->input_operator = scan_op;
 			for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(scan_op->output_def); i++)
 				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(scan_op->output_def, i)->name));
 		}
 		else if(get_element_count_arraylist(&(ri_p->columns_as)) == get_attrs_count_in_logical_tuple_def(scan_op->output_def))
 		{
 			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
+			lo_out_p->input_operator = scan_op;
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(ri_p->columns_as)); i++)
 				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, get_from_front_of_arraylist(&(ri_p->columns_as), i));
 		}
