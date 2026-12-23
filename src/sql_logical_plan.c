@@ -204,13 +204,32 @@ static int reference_variable_from_operator(logical_operator* lo_p, const dstrin
 	if(lo_p == NULL)
 		return 0;
 
-	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->output_def, varible_name);
+	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, varible_name);
 	if(lad_p != NULL)
 	{
 		init_empty_dstring(varible_unambiguous_name, 0);
-		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(lad_p->name))))
+		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->input_operator->output_def->name)), printf_dstring_params(&(lad_p->name))))
 			exit(-1);
 		return 1;
+	}
+
+	if((
+		lo_p->type == INNER_JOIN_LOGI_OP ||
+		lo_p->type == LEFT_JOIN_LOGI_OP  ||
+		lo_p->type == RIGHT_JOIN_LOGI_OP ||
+		lo_p->type == FULL_JOIN_LOGI_OP  ||
+		lo_p->type == SEMI_JOIN_LOGI_OP  ||
+		lo_p->type == ANTI_JOIN_LOGI_OP
+	) && lo_p->right_input_operator != NULL)
+	{
+		lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->right_input_operator->output_def, varible_name);
+		if(lad_p != NULL)
+		{
+			init_empty_dstring(varible_unambiguous_name, 0);
+			if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->right_input_operator->output_def->name)), printf_dstring_params(&(lad_p->name))))
+				exit(-1);
+			return 1;
+		}
 	}
 
 	if(lo_p->parent_plan->parent_operator == NULL)
