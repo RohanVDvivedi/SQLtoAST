@@ -4,6 +4,8 @@
 
 #include<cutlery/cutlery_math.h>
 
+static uint64_t get_merkle_hash_for_dql(const sql_dql* dql);
+
 uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 {
 	// an absent child contributes the init value (keeps the computation total and crash free)
@@ -49,8 +51,10 @@ uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 		case SQL_NEQ :
 		{
 			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(expr->left));
-			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE) // right is a sub_query (not an expression) when quantified
+			if(expr->cmp_rhs_quantfier == SQL_CMP_NONE)
 				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(expr->right));
+			else
+				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(expr->right_sub_query));
 			break;
 		}
 
@@ -94,8 +98,11 @@ uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 		case SQL_IN :
 		{
 			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(expr->in_input));
-			for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->in_expr_list)); i++) // in_sub_query is a dql, not traversed
-				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->in_expr_list), i)));
+			if(expr->in_sub_query != NULL)
+				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(expr->in_sub_query));
+			else
+				for(cy_uint i = 0; i < get_element_count_arraylist(&(expr->in_expr_list)); i++)
+					h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr((sql_expression*)get_from_front_of_arraylist(&(expr->in_expr_list), i)));
 			break;
 		}
 
@@ -117,8 +124,14 @@ uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 
 		case SQL_PARAMETER :
 		{
-			if(expr->parameter_resolution != NULL) // only when the parameter is resolved
-				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr((sql_expression*)(expr->parameter_resolution)));
+			// if resolved, the parameter is transparent : its hash is exactly the resolution's hash (skip the parameter itself)
+			if(expr->parameter_resolution != NULL)
+			{
+				expr->merkle_hash = get_merkle_hash_for_sql_expr((sql_expression*)(expr->parameter_resolution));
+				return expr->merkle_hash;
+			}
+			else
+				h = combine_merkle_hashes_for_sqltoast(h, hash_value_bytes_of_dstring_for_sqltoast(&(expr->parameter_name)));
 			break;
 		}
 
@@ -138,7 +151,8 @@ uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 		case SQL_SUB_QUERY :
 		case SQL_EXISTS :
 		{
-			break; // the sub_query is a dql and is not traversed here, type only
+			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(expr->sub_query));
+			break;
 		}
 
 		case SQL_CASE :
@@ -299,19 +313,18 @@ void reset_merkle_hashes(sql_expression* expr)
 	}
 }
 
-// ---- internal only : whole dql merkle hash (dqls do not cache this; computed by merging every expression of the dql) ----
+// ---- internal only : whole dql merkle hash (dqls do not cache this) ----
+// a dql contributes ONLY the merkle hashes of the expressions it contains, nothing else :
+// no node/relation/join/set-op/order-by enums, no table names, no directions
 
-static uint64_t get_merkle_hash_for_dql(const sql_dql* dql); // forward declaration for the recursion
-
-static uint64_t get_merkle_hash_for_relation_input(const relation_input* ri)
+// folds only the expressions reachable from a relation input into the running hash
+static uint64_t combine_relation_input_merkle_hash(uint64_t h, const relation_input* ri)
 {
-	uint64_t h = MERKEL_HASH_INIT_VALUE;
-	h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(ri->type));
 	switch(ri->type)
 	{
-		case RELATION :      h = combine_merkle_hashes_for_sqltoast(h, hash_value_bytes_of_dstring_for_sqltoast(&(ri->relation_name)));     break;
-		case SUB_QUERY :     h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(ri->sub_query));                break;
-		case FUNCTION_CALL : h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(ri->function_call));       break;
+		case RELATION :      break; // just a table name, contains no expression
+		case SUB_QUERY :     h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(ri->sub_query));          break;
+		case FUNCTION_CALL : h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(ri->function_call)); break;
 	}
 	return h;
 }
@@ -322,7 +335,6 @@ static uint64_t get_merkle_hash_for_dql(const sql_dql* dql)
 		return MERKEL_HASH_INIT_VALUE;
 
 	uint64_t h = MERKEL_HASH_INIT_VALUE;
-	h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(dql->type));
 	// NOTE: with_ctes are intentionally not walked here (CTEs are handled elsewhere in the planner)
 
 	switch(dql->type)
@@ -330,16 +342,14 @@ static uint64_t get_merkle_hash_for_dql(const sql_dql* dql)
 		case SELECT_QUERY :
 		{
 			const sql_select* sel = &(dql->select_query);
-			h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(sel->projection_mode));
 
 			if(sel->has_base_input)
-				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_relation_input(&(sel->base_input)));
+				h = combine_relation_input_merkle_hash(h, &(sel->base_input));
 
 			for(cy_uint i = 0; i < get_element_count_arraylist(&(sel->joins_with)); i++)
 			{
 				const join_with* jw = get_from_front_of_arraylist(&(sel->joins_with), i);
-				h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(jw->type));
-				h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_relation_input(&(jw->input)));
+				h = combine_relation_input_merkle_hash(h, &(jw->input));
 				if(jw->condition_type == ON_EXPR_JOIN_CONDITION)
 					h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(jw->on_expr));
 			}
@@ -360,8 +370,6 @@ static uint64_t get_merkle_hash_for_dql(const sql_dql* dql)
 
 		case SET_OPERATION :
 		{
-			h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(dql->set_operation.op_type));
-			h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(dql->set_operation.op_mod));
 			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(dql->set_operation.left));
 			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_dql(dql->set_operation.right));
 			break;
@@ -379,13 +387,9 @@ static uint64_t get_merkle_hash_for_dql(const sql_dql* dql)
 		}
 	}
 
-	// dql level order-by / offset / limit, common to all kinds
+	// dql level order-by / offset / limit expressions, common to all kinds
 	for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
-	{
-		const order_by* ob = get_from_front_of_arraylist(&(dql->ordered_by), i);
-		h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(ob->ordering_expr));
-		h = combine_merkle_hashes_for_sqltoast(h, (uint64_t)(ob->dir));
-	}
+		h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(((const order_by*) get_from_front_of_arraylist(&(dql->ordered_by), i))->ordering_expr));
 	if(dql->offset_expr != NULL)
 		h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(dql->offset_expr));
 	if(dql->limit_expr != NULL)
