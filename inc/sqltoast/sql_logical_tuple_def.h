@@ -46,7 +46,7 @@ int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logic
 // inserts a new fresh attribute at the last position_index in this logical_tuple_def
 // returns pointer to the inserted attribute in the datastructure
 logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, const dstring* name);
-void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p);
+void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p, int with_from_specification);
 
 // moves all latter attributes at one lesser position_index
 int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p);

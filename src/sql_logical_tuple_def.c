@@ -108,10 +108,23 @@ logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd
 	return lad_p;
 }
 
-void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p)
+void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p, int with_from_specification)
 {
 	for(cy_uint i = 0; i < get_element_count_arraylist(&(from_ltd_p->attr_defs_by_pos_id)); i++)
-		push_back_new_attr_in_logical_tuple_def(ltd_p, &(((const logical_attr_def*) get_from_front_of_arraylist(&(from_ltd_p->attr_defs_by_pos_id), i))->name));
+	{
+		const dstring* attr_name = &(((const logical_attr_def*) get_from_front_of_arraylist(&(from_ltd_p->attr_defs_by_pos_id), i))->name);
+		if(with_from_specification)
+		{
+			dstring specific_attr_name;
+			init_empty_dstring(&specific_attr_name, 0);
+			if(!snprintf_dstring(&specific_attr_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(from_ltd_p->name)), printf_dstring_params(attr_name)))
+				exit(-1);
+			push_back_new_attr_in_logical_tuple_def(ltd_p, &specific_attr_name);
+			deinit_dstring(&specific_attr_name);
+		}
+		else
+			push_back_new_attr_in_logical_tuple_def(ltd_p, attr_name);
+	}
 }
 
 int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p)

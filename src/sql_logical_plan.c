@@ -400,7 +400,7 @@ static logical_operator* process_logical_planning_for_relation_input(const relat
 		{
 			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
 			lo_out_p->input_operator = scan_op;
-			push_back_all_from_logical_tuple_def(lo_out_p->output_def, scan_op->output_def);
+			push_back_all_from_logical_tuple_def(lo_out_p->output_def, scan_op->output_def, 0);
 		}
 		else if(get_element_count_arraylist(&(ri_p->columns_as)) == get_attrs_count_in_logical_tuple_def(scan_op->output_def))
 		{
@@ -468,7 +468,7 @@ static logical_operator* porocess_logical_planning_for_dql(const sql_dql* dql, c
 				set_op->right_input_operator = right_input_op;
 				set_op->set_op_is_all = (dql->set_operation.op_mod == SQL_RESULT_SET_ALL);
 				deinit_dstring(&interim_set_op_name);
-				push_back_all_from_logical_tuple_def(set_op->output_def, left_input_op->output_def);
+				push_back_all_from_logical_tuple_def(set_op->output_def, left_input_op->output_def, 0);
 
 				lo_out_p = set_op;
 			}
