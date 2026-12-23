@@ -56,6 +56,6 @@ int move_attr_to_new_position_in_logical_tuple_def(logical_tuple_def* ltd_p, log
 
 void delete_logical_tuple_def(logical_tuple_def* ltd_p);
 
-logical_tuple_def* get_intersecting_attributes_for_logical_tuple_defs(const logical_tuple_def* ltd1_p, const logical_tuple_def* ltd2_p);
+logical_tuple_def* get_intersecting_attributes_for_logical_tuple_defs(const dstring* name, const logical_tuple_def* ltd1_p, const logical_tuple_def* ltd2_p);
 
 #endif
