@@ -380,8 +380,7 @@ static logical_operator* get_logical_query_plan_for_relation_input(const relatio
 		{
 			lo_out_p = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(ri_p->as), get_attrs_count_in_logical_tuple_def(scan_op->output_def)), lp_p);
 			lo_out_p->input_operator = scan_op;
-			for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(scan_op->output_def); i++)
-				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(scan_op->output_def, i)->name));
+			push_back_all_from_logical_tuple_def(lo_out_p->output_def, scan_op->output_def);
 		}
 		else if(get_element_count_arraylist(&(ri_p->columns_as)) == get_attrs_count_in_logical_tuple_def(scan_op->output_def))
 		{
@@ -412,20 +411,46 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 	{
 		case SET_OPERATION :
 		{
-			switch(dql->set_operation.op_type)
 			{
-				case SQL_SET_INTERSECT :
+				logical_operator* left_input_op = get_logical_query_plan_for_dql(dql->set_operation.left, sqi, error, lp_p, lqp_p);
+				if(*error)
+					return NULL;
+
+				logical_operator* right_input_op = get_logical_query_plan_for_dql(dql->set_operation.right, sqi, error, lp_p, lqp_p);
+				if(*error)
+					return NULL;
+
+				dstring interim_set_op_name;
+				logical_operator_type set_type;
+				switch(dql->set_operation.op_type)
 				{
-					break;
+					case SQL_SET_INTERSECT :
+					{
+						set_type = INTERSECT_LOGI_OP;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "inter", lqp_p);
+						break;
+					}
+					case SQL_SET_UNION :
+					{
+						set_type = UNION_LOGI_OP;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "union", lqp_p);
+						break;
+					}
+					case SQL_SET_EXCEPT :
+					{
+						set_type = EXCEPT_LOGI_OP;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "excep", lqp_p);
+						break;
+					}
 				}
-				case SQL_SET_UNION :
-				{
-					break;
-				}
-				case SQL_SET_EXCEPT :
-				{
-					break;
-				}
+				logical_operator* set_op = get_new_logical_operator(set_type, get_new_logical_tuple_def(&interim_set_op_name, 10), lp_p);
+				set_op->left_input_operator = left_input_op;
+				set_op->right_input_operator = right_input_op;
+				set_op->set_op_is_all = (dql->set_operation.op_mod == SQL_RESULT_SET_ALL);
+				deinit_dstring(&interim_set_op_name);
+				push_back_all_from_logical_tuple_def(set_op->output_def, left_input_op->output_def);
+
+				lo_out_p = set_op;
 			}
 
 			// if has order by clause, create it

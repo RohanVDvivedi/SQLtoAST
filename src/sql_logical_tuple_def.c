@@ -108,6 +108,12 @@ logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd
 	return lad_p;
 }
 
+void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p)
+{
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(from_ltd_p->attr_defs_by_pos_id)); i++)
+		push_back_new_attr_in_logical_tuple_def(ltd_p, &(((const logical_attr_def*) get_from_front_of_arraylist(&(from_ltd_p->attr_defs_by_pos_id), i))->name));
+}
+
 int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p)
 {
 	if(!exists_attr_in_logical_tuple_def(ltd_p, lad_p))
