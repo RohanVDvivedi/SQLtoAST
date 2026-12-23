@@ -144,7 +144,15 @@ uint64_t get_merkle_hash_for_sql_expr(sql_expression* expr)
 
 		case SQL_CAST :
 		{
-			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(expr->cast_expr)); // cast_type is not traversed
+			h = combine_merkle_hashes_for_sqltoast(h, get_merkle_hash_for_sql_expr(expr->cast_expr));
+			if(expr->cast_type != NULL)
+			{
+				dstring cast_type_str;
+				init_empty_dstring(&cast_type_str, 0);
+				snprint_sql_type(&cast_type_str, expr->cast_type);
+				h = combine_merkle_hashes_for_sqltoast(h, hash_value_bytes_of_dstring_for_sqltoast(&cast_type_str));
+				deinit_dstring(&cast_type_str);
+			}
 			break;
 		}
 

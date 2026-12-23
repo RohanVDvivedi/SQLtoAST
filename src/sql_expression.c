@@ -978,14 +978,14 @@ int are_equal_sql_expr(const sql_expression* expr1, const sql_expression* expr2)
 	if(expr1 == NULL || expr2 == NULL) // both NULL, is fine handled above
 		return 0;
 
+	// a resolved parameter is transparent : it equals exactly what its resolution equals (same rule as the merkle hash)
+	if(expr1->type == SQL_PARAMETER && expr1->parameter_resolution != NULL)
+		return are_equal_sql_expr(expr1->parameter_resolution, expr2);
+	if(expr2->type == SQL_PARAMETER && expr2->parameter_resolution != NULL)
+		return are_equal_sql_expr(expr1, expr2->parameter_resolution);
+
 	if(expr1->type != expr2->type)
-	{
-		if(expr1->type == SQL_PARAMETER && expr1->parameter_resolution != NULL)
-			return are_equal_sql_expr(expr1->parameter_resolution, expr2);
-		else if(expr2->type == SQL_PARAMETER && expr2->parameter_resolution != NULL)
-			return are_equal_sql_expr(expr1, expr2->parameter_resolution);
 		return 0;
-	}
 
 	switch(expr1->type)
 	{
@@ -1197,18 +1197,17 @@ int are_equal_sql_expr2(sql_expression* expr1, sql_expression* expr2)
 	if(expr1 == NULL || expr2 == NULL) // both NULL, is fine handled above
 		return 0;
 
-	// if the mwerkle hashes never match they can not be equal
+	// the merkle hashes of equal expressions are always equal, so a hash mismatch is a quick reject
 	if(get_merkle_hash_for_sql_expr(expr1) != get_merkle_hash_for_sql_expr(expr2))
 		return 0;
 
+	if(expr1->type == SQL_PARAMETER && expr1->parameter_resolution != NULL)
+		return are_equal_sql_expr2((sql_expression*)(expr1->parameter_resolution), expr2);
+	if(expr2->type == SQL_PARAMETER && expr2->parameter_resolution != NULL)
+		return are_equal_sql_expr2(expr1, (sql_expression*)(expr2->parameter_resolution));
+
 	if(expr1->type != expr2->type)
-	{
-		if(expr1->type == SQL_PARAMETER && expr1->parameter_resolution != NULL)
-			return are_equal_sql_expr2(expr1->parameter_resolution, expr2);
-		else if(expr2->type == SQL_PARAMETER && expr2->parameter_resolution != NULL)
-			return are_equal_sql_expr2(expr1, expr2->parameter_resolution);
 		return 0;
-	}
 
 	switch(expr1->type)
 	{
