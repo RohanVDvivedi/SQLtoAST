@@ -160,7 +160,7 @@ static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const 
 			exit(-1);
 		push_back_to_arraylist(fasfec->sub_queries_found, expr->sub_query);
 	}
-	else if(expr->type == SQL_IN)
+	else if(expr->type == SQL_IN && expr->in_sub_query != NULL)
 	{
 		if(is_full_arraylist(fasfec->sub_queries_found) && !expand_arraylist(fasfec->sub_queries_found))
 			exit(-1);
@@ -220,7 +220,7 @@ static int reference_variable_from_operator(logical_operator* lo_p, const dstrin
 
 // default constructor for the logical_operator
 
-static logical_operator* get_new_logical_operator(logical_operator_type type, const dstring* output_def_name, logical_operator* parent_plan)
+static logical_operator* get_new_logical_operator(logical_operator_type type, const dstring* output_def_name, logical_plan* parent_plan)
 {
 	logical_operator* lo_p = malloc(sizeof(logical_operator));
 
