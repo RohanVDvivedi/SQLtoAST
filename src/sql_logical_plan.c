@@ -200,7 +200,7 @@ static void get_interim_variable_name_for_logical_query_plan(dstring* interim_va
 // get/create logical plan for the given logical query plan recursively
 
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
-// returns as output for the last output operator for this partial query plan
+// returns as output for the last output operator for this partial query plan, and it should exist in the lp_pp if that is returned non-NULL
 static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan** lp_pp, logical_operator* parent_operator, logical_query_plan* lqp_p)
 {
 	(*error) = LOGICAL_PLAN_SUCCESS;
@@ -216,6 +216,7 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 	}
 
 	logical_plan* lp_p = (*lp_pp);
+	logical_operator* lo_out_p = NULL;
 
 	switch(dql->type)
 	{
@@ -250,6 +251,7 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
 			delete_logical_plan((*lp_pp));
 			(*lp_pp) = NULL;
+			lo_out_p = NULL;
 			break;
 		}
 		case SELECT_QUERY :
@@ -281,6 +283,8 @@ static logical_operator* get_logical_query_plan_for_dql(const sql_dql* dql, cons
 			break;
 		}
 	}
+
+	return lo_out_p;
 }
 
 // callbacks for hash map to find cte-s by name
