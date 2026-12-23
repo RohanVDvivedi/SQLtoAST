@@ -218,6 +218,73 @@ static int reference_variable_from_operator(logical_operator* lo_p, const dstrin
 	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
 }
 
+// default constructor for the logical_operator
+
+static logical_operator* get_new_logical_operator(logical_operator_type type, const dstring* output_def_name, logical_operator* parent_plan)
+{
+	logical_operator* lo_p = malloc(sizeof(logical_operator));
+
+	lo_p->type = type;
+
+	lo_p->input_operator = NULL;
+	lo_p->right_input_operator = NULL;
+
+	switch(type)
+	{
+		case SELECTION_LOGI_OP :
+		{
+			lo_p->selection_expr = NULL;
+			break;
+		}
+		case PROJECTION_LOGI_OP :
+		{
+			initialize_sql_expression_hashmap(&(lo_p->projection_exprs), 10);
+			break;
+		}
+		case AGGREGATION_LOGI_OP :
+		{
+			lo_p->agg_info.keys_count = 0;
+			initialize_sql_expression_hashmap(&(lo_p->agg_info.aggregate_function_exprs), 10);
+			break;
+		}
+		case SORT_LOGI_OP :
+		{
+			lo_p->sort_info.keys_count = 0;
+			initialize_arraylist(&(lo_p->sort_info.key_positions), 10);
+			break;
+		}
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		case SEMI_JOIN_LOGI_OP :
+		case ANTI_JOIN_LOGI_OP :
+		{
+			lo_p->join_expr = NULL;
+			break;
+		}
+		case UNION_LOGI_OP :
+		case INTERSECT_LOGI_OP :
+		case EXCEPT_LOGI_OP :
+		{
+			lo_p->set_op_is_all = 0;
+			break;
+		}
+		case OFFSET_LOGI_OP :
+		case LIMIT_LOGI_OP :
+		{
+			lo_p->count_expr = NULL;
+			break;
+		}
+	}
+
+	lo_p->output_def = get_new_logical_tuple_def(output_def_name, 10);
+
+	lo_p->parent_plan = parent_plan;
+
+	return lo_p;
+}
+
 // get/create logical plan for the given logical query plan recursively
 
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
