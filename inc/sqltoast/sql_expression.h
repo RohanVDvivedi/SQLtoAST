@@ -206,6 +206,9 @@ struct sql_expression
 		};
 	};
 
+	uint64_t merkle_hash; // this inits to 0, and gets computed recursively if 0 on get_merkle_hash_for_sql_expr(), this attribute must never be accessed directly
+	// you can atmost set it to 0, to force a recompute of the merkle_hash for this very node
+
 	// below 2 values are left for the user to implement
 	// it can be possibly used for result of constant expresions
 	// every new call will init them to 0 and NULL

@@ -28,6 +28,7 @@ static sql_expression* new_basic_sql_expr(sql_expression_type type)
 {
 	sql_expression* expr = malloc(sizeof(sql_expression));
 	expr->type = type;
+	expr->merkle_hash = 0;
 	expr->user_meta_flags = 0;
 	expr->user_meta_value = NULL;
 	return expr;
