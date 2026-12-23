@@ -470,6 +470,12 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				if(*error)
 					return NULL;
 
+				if(get_attrs_count_in_logical_tuple_def(left_input_op->output_def) != get_attrs_count_in_logical_tuple_def(right_input_op->output_def))
+				{
+					(*error) = LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH;
+					return NULL;
+				}
+
 				dstring interim_set_op_name;
 				logical_operator_type set_type;
 				switch(dql->set_operation.op_type)
