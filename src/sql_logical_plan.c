@@ -535,7 +535,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				// decipher joins too one by one
 				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.joins_with)); i++)
 				{
-					join_with* jw = get_from_front_of_arraylist(&(dql->select_query.joins_with), i);
+					const join_with* jw = get_from_front_of_arraylist(&(dql->select_query.joins_with), i);
 
 					logical_operator* left_input_op = scanned_input;
 
@@ -574,7 +574,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 							if(get_element_count_arraylist(&aggregates) > 0)
 							{
 								deinitialize_arraylist(&aggregates);
-								(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+								(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
 								return NULL;
 							}
 							deinitialize_arraylist(&aggregates);
@@ -612,6 +612,49 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			}
 
 			// resolve where expression, ensure no aggregate functions, make operator out of it
+			{
+				dstring interim_where_op_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_where_op_name, "wher", lqp_p);
+				logical_operator* where_op = get_new_logical_operator(SELECTION_LOGI_OP, get_new_logical_tuple_def(&interim_where_op_name, 10), lp_p);
+				deinit_dstring(&interim_where_op_name);
+				where_op->input_operator = scanned_input;
+
+				{
+					// get aggregates from join_expr
+					arraylist aggregates;
+					int agg_err = find_all_aggregates_from_expr(dql->select_query.where_expr, sqi, &aggregates);
+					if(agg_err)
+					{
+						(*error) = agg_err;
+						return NULL;
+					}
+
+					// aggregates must be 0 (a where condition can not contain aggregate functions)
+					if(get_element_count_arraylist(&aggregates) > 0)
+					{
+						deinitialize_arraylist(&aggregates);
+						(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
+						return NULL;
+					}
+					deinitialize_arraylist(&aggregates);
+
+					// clone the where expr, with its variables unambiguously referenced against the where's inputs
+					where_op->selection_expr = clone_sql_expression_using_unambiguous_variable_names(dql->select_query.where_expr, where_op, error);
+					if((*error))
+						return NULL;
+
+					// find out all sub_queries in join_expr, process them in the list using the above function
+					arraylist sub_queries;
+					initialize_arraylist(&sub_queries, 0);
+					collect_all_sub_queries_from_expr(where_op->selection_expr, &sub_queries);
+					process_logical_planning_for_sub_queries_of_operator(where_op, &sub_queries, sqi, error, lqp_p);
+					deinitialize_arraylist(&sub_queries);
+					if((*error))
+						return NULL;
+
+					break;
+				}
+			}
 
 			// if has group by
 				// make projection operator for group by keys, ensure it has no aggregate function calls
