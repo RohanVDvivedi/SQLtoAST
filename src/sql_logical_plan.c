@@ -331,9 +331,10 @@ static int split_insert_expression_for_consumer_operator(const sql_expression* i
 				}
 			}
 
-			// only when input_expr is itself a variable that the input operator does not produce is it a pure
-			// parent/correlation reference accessible by its parent-plan name - then insert nothing; otherwise
-			// (every other case) clone the expression with the new names and insert it
+			// when input_expr is itself a sole variable that the input operator does not produce, it is a pure
+			// parent/correlation reference accessible by its parent-plan name: a recursive consumer that only
+			// needs it to exist must NOT get a needless projection column here. The dql function materializes
+			// an actual SELECT-list item explicitly, in the dql projection loop.
 			if(input_expr->type == SQL_VAR && get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, &(names[0])) == NULL)
 			{
 				init_copy_dstring(access_name, &(names[0]));
@@ -964,83 +965,83 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			}
 
 			// final PROJECTION: one output column per projected expression. a lone "*" is treated as identity
-			// (no projection operator is added). an AS on any projection adds a RENAME on top.
+			// (no projection operator is added). the result-column names each projection resolved to are kept
+			const arraylist* projections = &(dql->select_query.projections);
+			cy_uint np = get_element_count_arraylist(projections);
+			logical_operator* proj_op = NULL;
+			int any_as = 0;
+
+			int is_pure_star = 0;
+			if(np == 1)
 			{
-				const arraylist* projections = &(dql->select_query.projections);
-				cy_uint np = get_element_count_arraylist(projections);
+				const projection* only = get_from_front_of_arraylist(projections, 0);
+				if(only->projection_expr->type == SQL_VAR
+					&& compare_dstring(&(only->projection_expr->value), &get_dstring_pointing_to_literal_cstring("*")) == 0
+					&& is_empty_dstring(&(only->as)))
+					is_pure_star = 1;
+			}
 
-				int is_pure_star = 0;
-				if(np == 1)
+			if(!is_pure_star && np > 0)
+			{
+				dstring proj_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_name, "proj", lqp_p);
+				proj_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_name, 10), lp_p);
+				deinit_dstring(&proj_name);
+				proj_op->input_operator = lo_out_p;
+
+				for(cy_uint i = 0; i < np; i++)
 				{
-					const projection* only = get_from_front_of_arraylist(projections, 0);
-					if(only->projection_expr->type == SQL_VAR
-						&& compare_dstring(&(only->projection_expr->value), &get_dstring_pointing_to_literal_cstring("*")) == 0
-						&& is_empty_dstring(&(only->as)))
-						is_pure_star = 1;
-				}
+					const projection* pr = get_from_front_of_arraylist(projections, i);
+					// resolve+clone the projection expression against the projection's input, then insert the clone as
+					// an output column ourselves (dedup via projection_exprs) - the projection always produces a column,
+					// even for a sole parent/correlation variable
+					sql_expression* cloned = break_resolve_and_clone_expression(pr->projection_expr, RESOLVE_IN_PRODUCER, 0, proj_op->input_operator, sqi, lqp_p, error);
+					if((*error))
+						return NULL;
 
-				if(!is_pure_star && np > 0)
+					// always insert because the user explicitly asked for this for projection
+					{
+						dstring minted;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+						logical_attr_def* attr = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &minted);
+						deinit_dstring(&minted);
+						sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(cloned, 1, 1);
+						ent->value = attr;
+						attr->value = ent;
+						insert_in_hashmap(&(proj_op->projection_exprs), ent);
+					}
+
+					if(!is_empty_dstring(&(pr->as)))
+						any_as = 1;
+				}
+				lo_out_p = proj_op;
+
+				// plan the sub-queries of every projection now that the projection operator is fully built
+				for(cy_uint i = 0; i < np; i++)
 				{
-					dstring proj_name;
-					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_name, "proj", lqp_p);
-					logical_operator* proj_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_name, 10), lp_p);
-					deinit_dstring(&proj_name);
-					proj_op->input_operator = lo_out_p;
-
-					dstring* proj_names = malloc(sizeof(dstring) * np);
-					int any_as = 0;
-					for(cy_uint i = 0; i < np; i++)
-					{
-						const projection* pr = get_from_front_of_arraylist(projections, i);
-						if(!split_insert_expression_for_consumer_operator(pr->projection_expr, &(proj_names[i]), proj_op, sqi, lqp_p, error))
-						{
-							if((*error) == LOGICAL_PLAN_SUCCESS)
-								(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-							for(cy_uint j = 0; j < i; j++)
-								deinit_dstring(&(proj_names[j]));
-							free(proj_names);
-							return NULL;
-						}
-						if(!is_empty_dstring(&(pr->as)))
-							any_as = 1;
-					}
-					lo_out_p = proj_op;
-
-					// plan the sub-queries of every projection now that the projection operator is fully built
-					for(cy_uint i = 0; i < np; i++)
-					{
-						const projection* pr = get_from_front_of_arraylist(projections, i);
-						plan_sub_queries_of_expression(pr->projection_expr, proj_op, sqi, error, lqp_p);
-						if((*error))
-						{
-							for(cy_uint j = 0; j < np; j++)
-								deinit_dstring(&(proj_names[j]));
-							free(proj_names);
-							return NULL;
-						}
-					}
-
-					// an AS on any projection means the output columns get renamed through a RENAME operator
-					if(any_as)
-					{
-						dstring rename_name;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&rename_name, "renm", lqp_p);
-						logical_operator* rename_op = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&rename_name, np), lp_p);
-						deinit_dstring(&rename_name);
-						rename_op->input_operator = proj_op;
-						for(cy_uint i = 0; i < np; i++)
-						{
-							const projection* pr = get_from_front_of_arraylist(projections, i);
-							logical_attr_def* src_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_op->output_def, &(proj_names[i]));
-							push_back_new_attr_in_logical_tuple_def(rename_op->output_def, is_empty_dstring(&(pr->as)) ? &(src_attr->name) : &(pr->as));
-						}
-						lo_out_p = rename_op;
-					}
-
-					for(cy_uint i = 0; i < np; i++)
-						deinit_dstring(&(proj_names[i]));
-					free(proj_names);
+					const projection* pr = get_from_front_of_arraylist(projections, i);
+					plan_sub_queries_of_expression(pr->projection_expr, proj_op, sqi, error, lqp_p);
+					if((*error))
+						return NULL;
 				}
+			}
+
+			// RENAME: the projection list is always present, so when any projection carries an AS we add a
+			// dedicated rename operator on top of the projection, in its own block
+			if(proj_op != NULL && any_as)
+			{
+				dstring rename_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&rename_name, "renm", lqp_p);
+				logical_operator* rename_op = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&rename_name, np), lp_p);
+				deinit_dstring(&rename_name);
+				rename_op->input_operator = proj_op;
+				for(cy_uint i = 0; i < np; i++)
+				{
+					const projection* pr = get_from_front_of_arraylist(projections, i);
+					logical_attr_def* src_attr = get_attr_def_by_position_from_logical_tuple_def(proj_op->output_def, i);
+					push_back_new_attr_in_logical_tuple_def(rename_op->output_def, is_empty_dstring(&(pr->as)) ? &(src_attr->name) : &(pr->as));
+				}
+				lo_out_p = rename_op;
 			}
 
 			break;
