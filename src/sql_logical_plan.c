@@ -33,113 +33,63 @@ static void delete_logical_plan(logical_plan* lp_p);
 
 // utility toolkit to find aggregate function calls below
 
-typedef struct find_all_aggregates_from_expr_context find_all_aggregates_from_expr_context;
-struct find_all_aggregates_from_expr_context
+typedef struct find_all_aggregates_and_variables_from_expr_context find_all_aggregates_and_variables_from_expr_context;
+struct find_all_aggregates_and_variables_from_expr_context
 {
-	cy_uint aggregate_depth;
-	cy_uint max_aggregate_depth;
-	arraylist* aggregates_found;
+	arraylist* found;
 	const schema_query_interface* sqi;
 	int* error;
 };
 
-static traversal_status find_all_aggregates_from_expr_pre_order_callback(const sql_expression* expr, void* context)
+static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_callback(const sql_expression* expr, void* context)
 {
-	find_all_aggregates_from_expr_context* faafec = context;
+	find_all_aggregates_and_variables_from_expr_context* faavfec = context;
 
 	if(expr->type == SQL_FUNCTION_CALL)
 	{
-		int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
+		int func_type = faavfec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faavfec->sqi->schema_context);
 
 		if(func_type == 0)
 		{
-			(*(faafec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
+			(*(faavfec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
 			return EXIT_ITERATION;
 		}
 		else if(func_type == AGGREGATE_FUNCTION)
 		{
-			faafec->aggregate_depth++;
-			faafec->max_aggregate_depth = max(faafec->max_aggregate_depth, faafec->aggregate_depth);
-
-			if(is_full_arraylist(faafec->aggregates_found) && !expand_arraylist(faafec->aggregates_found))
+			if(is_full_arraylist(faavfec->found) && !expand_arraylist(faavfec->found))
 				exit(-1);
-			push_back_to_arraylist(faafec->aggregates_found, expr);
+			push_back_to_arraylist(faavfec->found, expr);
 		}
+
+		return SKIP_CHILD_ITERATION;
 	}
-
-	return CONTINUE_ITERATION;
-}
-
-static void find_all_aggregates_from_expr_post_order_callback(const sql_expression* expr, void* context)
-{
-	find_all_aggregates_from_expr_context* faafec = context;
-
-	if(expr->type == SQL_FUNCTION_CALL)
+	else if(expr->type == SQL_VAR)
 	{
-		int func_type = faafec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faafec->sqi->schema_context);
-		if(func_type == AGGREGATE_FUNCTION)
-			faafec->aggregate_depth--;
+		if(is_full_arraylist(faavfec->found) && !expand_arraylist(faavfec->found))
+			exit(-1);
+		push_back_to_arraylist(faavfec->found, expr);
+
+		return SKIP_CHILD_ITERATION;
 	}
+	else
+		return CONTINUE_ITERATION;
 }
 
-static int find_all_aggregates_from_expr(const sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_found)
+static int find_all_aggregates_and_variables_from_expr(const sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_and_variables_found)
 {
 	int error = 0;
-	initialize_arraylist(aggregates_found, 0);
-	find_all_aggregates_from_expr_context faafec = {
-		.aggregate_depth = 0,
-		.max_aggregate_depth = 0,
-		.aggregates_found = aggregates_found,
+	initialize_arraylist(aggregates_and_variables_found, 0);
+	find_all_aggregates_and_variables_from_expr_context faavfec = {
+		.found = aggregates_and_variables_found,
 		.sqi = sqi,
 		.error = &error,
 	};
 
-	iterate_over_sql_expr(expr, find_all_aggregates_from_expr_pre_order_callback, find_all_aggregates_from_expr_post_order_callback, &faafec);
+	iterate_over_sql_expr(expr, find_all_aggregates_and_variables_from_expr_pre_order_callback, NULL, &faavfec);
 	if(error)
-	{
-		deinitialize_arraylist(aggregates_found);
-		return error;
-	}
-	if(faafec.max_aggregate_depth > 1)
-	{
-		deinitialize_arraylist(aggregates_found);
-		return LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
-	}
-	return LOGICAL_PLAN_SUCCESS;
-}
+		deinitialize_arraylist(aggregates_and_variables_found);
 
-// utility toolkit to find variable references below
-
-typedef struct find_all_variables_from_expr_context find_all_variables_from_expr_context;
-struct find_all_variables_from_expr_context
-{
-	arraylist* variables_found;
-};
-
-static traversal_status find_all_variables_from_expr_pre_order_callback(const sql_expression* expr, void* context)
-{
-	find_all_variables_from_expr_context* favfec = context;
-
-	if(expr->type == SQL_VAR)
-	{
-		if(is_full_arraylist(favfec->variables_found) && !expand_arraylist(favfec->variables_found))
-			exit(-1);
-		push_back_to_arraylist(favfec->variables_found, expr);
-	}
-
-	return CONTINUE_ITERATION;
-}
-
-static int find_all_variables_from_expr(const sql_expression* expr, arraylist* variables_found)
-{
-	initialize_arraylist(variables_found, 0);
-	find_all_variables_from_expr_context favfec = {
-		.variables_found = variables_found,
-	};
-
-	iterate_over_sql_expr(expr, find_all_variables_from_expr_pre_order_callback, NULL, &favfec);
-
-	return LOGICAL_PLAN_SUCCESS;
+	return error;
 }
 
 // utility toolkit to find sub_query references below
