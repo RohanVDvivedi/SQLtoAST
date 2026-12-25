@@ -306,32 +306,61 @@ static int disambiguate_variable_from_operator_output(const logical_operator* lo
 	return result;
 }
 
-static sql_expression* clone_sql_expression_using_unambiguous_variable_names(const sql_expression* input_expr, const logical_operator* lo_p, int* error)
+// gives variables their own unambiguous names, and returns the cloned expr
+static sql_expression* disambiguate_variables_for_expression_in_operator(const logical_operator* lo_p, sql_expression* expr, int* error)
 {
-	arraylist variables_in_original_expr;
-	find_all_variables_from_expr(input_expr, &variables_in_original_expr);
+	arraylist variables;
+	find_all_variables_from_expr(expr, &variables);
 
-	dstring* unambiguous_variable_names = malloc(sizeof(dstring) * get_element_count_arraylist(&variables_in_original_expr));
-	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
+	dstring* unambiguous_names = malloc(sizeof(dstring) * get_element_count_arraylist(&variables));
+
+	for(cy_uint i = 0; i < get_element_count_arraylist(&variables); i++)
 	{
-		const sql_expression* var_expr = get_from_front_of_arraylist(&variables_in_original_expr, i);
-		if(!reference_variable_from_operator(lo_p, &(var_expr->value), &(unambiguous_variable_names[i])))
+		const sql_expression* var_expr = get_from_front_of_arraylist(&variables, i);
+
+		dstring left_name;
+		int left_result = 0;
+		if(lo_p->left_input_operator != NULL)
+			left_result = disambiguate_variable_from_operator_output(lo_p->left_input_operator, &(var_expr->value), &left_name);
+
+		dstring right_name;
+		int right_result = 0;
+		if(lo_p->right_input_operator != NULL)
+			right_result = disambiguate_variable_from_operator_output(lo_p->right_input_operator, &(var_expr->value), &right_name);
+
+		if(left_result == right_result)
 		{
-			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
 			for(cy_uint j = 0; j < i; j++)
-				deinit_dstring(&(unambiguous_variable_names[j]));
-			free(unambiguous_variable_names);
-			deinitialize_arraylist(&variables_in_original_expr);
-			return NULL;
+				deinit_dstring(&(unambiguous_names[j]));
+			if(left_result && right_result)
+			{
+				deinit_dstring(&left_name);
+				deinit_dstring(&right_name);
+				(*error) = LOGICAL_PLAN_AMBIGUOUS_REFERENCE;
+				free(unambiguous_names);
+				deinitialize_arraylist(&variables);
+				return NULL;
+			}
+			else if(!left_result && !right_result)
+			{
+				(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+				free(unambiguous_names);
+				deinitialize_arraylist(&variables);
+				return NULL;
+			}
 		}
+		else if(left_result)
+			unambiguous_names[i] = left_name;
+		else if(right_result)
+			unambiguous_names[i] = right_name;
 	}
 
-	sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &variables_in_original_expr, unambiguous_variable_names);
+	sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(expr, &variables, unambiguous_names);
 
-	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
-		deinit_dstring(&(unambiguous_variable_names[i]));
-	free(unambiguous_variable_names);
-	deinitialize_arraylist(&variables_in_original_expr);
+	for(cy_uint j = 0; j < get_element_count_arraylist(&variables); j++)
+		deinit_dstring(&(unambiguous_names[j]));
+	free(unambiguous_names);
+	deinitialize_arraylist(&variables);
 
 	return cloned_expr;
 }
