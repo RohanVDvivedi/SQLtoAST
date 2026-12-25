@@ -74,6 +74,7 @@ typedef struct aggregation_info aggregation_info;
 struct aggregation_info
 {
 	uint32_t keys_count; // the first keys_count attributes in the output_def are keys, and have the same name as it's input_operator
+	hashmap key_exprs; // expressions will be owned by the preceeding projection, but will be referenced here for ensuring the uniqueness and checking equality for them
 	hashmap aggregate_function_exprs; // has pointers to actual clones sql_expressions that only takes in input params as variables from input_operator's output_def
 };
 

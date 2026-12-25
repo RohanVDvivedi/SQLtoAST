@@ -187,10 +187,36 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 	return 0;
 }
 
+// ---- helpers used only by split_insert_expression_for_consumer_operator ----
+
+static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+
+// resolve/produce input_expr against the correlation scope of lo_p's plan: the operators feeding the
+// operator that created this plan (its parent_operator's inputs), NOT the parent_operator's own output
+static int split_insert_expression_via_parent_plan(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+{
+	logical_operator* po = lo_p->parent_plan->parent_operator;
+	if(po == NULL)
+		return 0;
+
+	int saved_error = (*error);
+	if(po->input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->input_operator, sqi, lqp_p, error))
+		return 1;
+
+	(*error) = saved_error;
+	if(po->right_input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->right_input_operator, sqi, lqp_p, error))
+		return 1;
+
+	(*error) = saved_error;
+	return 0;
+}
+
 // for expressions like selection and join expression, you may want to find all variables and aggregates upfront and pass them indivudually so that they do not become no-op
 // it is expected for the lo_p to contain the resolved expression in it's output anyhow by the returned access_name any how, if the return value is a sucees of 1
 // the returned name can them by used by the consumer operator, if the input_expr is a variable then we must be able to access it free without propogating it like that happens for parent query
-static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, const logical_operator* lo_p, int* error)
+// sqi is needed because the projection case classifies the level-1 nodes of input_expr into
+// variables and aggregate calls via find_all_aggregates_and_variables_from_expr; lqp_p mints output column names
+static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
@@ -201,60 +227,254 @@ static int split_insert_expression_for_consumer_operator(const sql_expression* i
 		case LIMIT_LOGI_OP :
 		case SORT_LOGI_OP :
 		{
-			break;
+			// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
+			dstring inner_name;
+			if(!split_insert_expression_for_consumer_operator(input_expr, &inner_name, lo_p->input_operator, sqi, lqp_p, error))
+				return 0;
+
+			logical_attr_def* in_attr = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, &inner_name);
+			if(in_attr == NULL)
+			{
+				(*access_name) = inner_name;
+				return 1;
+			}
+
+			// if the input operator newly inserted it, we do the same
+			cy_uint input_count = get_attrs_count_in_logical_tuple_def(lo_p->input_operator->output_def);
+			cy_uint own_count = get_attrs_count_in_logical_tuple_def(lo_p->output_def);
+			logical_attr_def* own_attr;
+			if(in_attr->position_index == input_count - 1 && input_count == own_count + 1)
+			{
+				cy_uint prefix_len = get_char_count_dstring(&(lo_p->input_operator->output_def->name));
+				dstring leaf = get_dstring_pointing_to(get_byte_array_dstring(&inner_name) + prefix_len + 1, get_char_count_dstring(&inner_name) - prefix_len - 1);
+				own_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &leaf);
+			}
+			else
+				own_attr = get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, in_attr->position_index);
+
+			init_empty_dstring(access_name, 0);
+			if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(own_attr->name))))
+				exit(-1);
+			deinit_dstring(&inner_name);
+			return 1;
 		}
 
 		// case 2
-		// resolves only variables and not expressions returns the qualified name, does not recurse
 		case TABLE_SCAN_LOGI_OP :
 		case CTE_SCAN_LOGI_OP :
 		case RENAME_LOGI_OP :
-		{
-			break;
-		}
-
 		// case 3
-		// resolves only variables and not expressions and returns the qualified name from it's output, does not recurse
 		case INNER_JOIN_LOGI_OP :
 		case LEFT_JOIN_LOGI_OP :
 		case RIGHT_JOIN_LOGI_OP :
 		case FULL_JOIN_LOGI_OP :
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
-		{
-			break;
-		}
-
 		// case 4
-		// resolves only variables and not expressions and returns the qualified name from it's output, does not recurse
 		case DISTINCT_LOGI_OP :
 		case UNION_LOGI_OP :
 		case INTERSECT_LOGI_OP :
 		case EXCEPT_LOGI_OP :
 		{
-			break;
+			// the following logical operator types happen to be source operators they happen to only give out scanned and joined data
+			// so if you are looking for a variable you are not allowed to scan their input operators
+			if(input_expr->type == SQL_VAR)
+			{
+				if(reference_variable_from_consumer_operator(lo_p, &(input_expr->value), access_name))
+					return 1;
+			}
+
+			// a non-variable expression cannot be produced by these operators at this level; it can only be
+			// a reference satisfied entirely by the enclosing plan (the parent query plan), so pass it as-is to the parent plan
+			if(split_insert_expression_via_parent_plan(input_expr, access_name, lo_p, sqi, lqp_p, error))
+				return 1;
+			return 0;
 		}
 
 		// case 5
 		case PROJECTION_LOGI_OP :
 		{
-			// breaks the input_expr into list of variables and aggregate calls
-			// iterates through the list nameing them
-			// for variables look into resolving it 1 operator up, then the parent_operator, only insert a new name if resolved by the current parent plan, if it is resolved by the parent plan, then it is accessible to all just by name and no insert required
-			// for aggregates do the reverse, i.e. total 4 reursive split_insert_expression_for_consumer_operator calls
-			// clones and adds the new expression to the list with a new name and returns the qualified name
-			break;
+			// break input_expr into its level-1 variables and aggregate calls
+			arraylist found;
+			(*error) = find_all_aggregates_and_variables_from_expr(input_expr, sqi, &found);
+			if((*error))
+				return 0;
+			cy_uint n = get_element_count_arraylist(&found);
+
+			// name each node: a variable resolves current-first (this plan's input, then the enclosing plan);
+			// an aggregate call resolves the opposite way (enclosing plan first, then this plan's input)
+			dstring* names = malloc(sizeof(dstring) * n);
+			for(cy_uint i = 0; i < n; i++)
+			{
+				const sql_expression* node = get_from_front_of_arraylist(&found, i);
+				int ok;
+				if(node->type == SQL_VAR)
+				{
+					ok = split_insert_expression_for_consumer_operator(node, &(names[i]), lo_p->input_operator, sqi, lqp_p, error);
+					if(!ok)
+					{
+						(*error) = 0;
+						ok = split_insert_expression_via_parent_plan(node, &(names[i]), lo_p, sqi, lqp_p, error);
+					}
+				}
+				else // aggregate function call
+				{
+					ok = split_insert_expression_via_parent_plan(node, &(names[i]), lo_p, sqi, lqp_p, error);
+					if(!ok)
+					{
+						(*error) = 0;
+						ok = split_insert_expression_for_consumer_operator(node, &(names[i]), lo_p->input_operator, sqi, lqp_p, error);
+					}
+				}
+				if(!ok)
+				{
+					if((*error) == LOGICAL_PLAN_SUCCESS)
+						(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+					for(cy_uint j = 0; j < i; j++)
+						deinit_dstring(&(names[j]));
+					free(names);
+					deinitialize_arraylist(&found);
+					return 0;
+				}
+			}
+
+			// only when input_expr is itself a variable that the input operator does not produce is it a pure
+			// parent/correlation reference accessible by its parent-plan name - then insert nothing; otherwise
+			// (every other case) clone the expression with the new names and insert it
+			if(input_expr->type == SQL_VAR && get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, &(names[0])) == NULL)
+			{
+				init_copy_dstring(access_name, &(names[0]));
+				deinit_dstring(&(names[0]));
+				free(names);
+				deinitialize_arraylist(&found);
+				return 1;
+			}
+
+			sql_expression* cloned = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &found, names);
+
+			for(cy_uint i = 0; i < n; i++)
+				deinit_dstring(&(names[i]));
+			free(names);
+			deinitialize_arraylist(&found);
+
+			// reuse an identical projection expression if it already exists
+			sql_expression_hashed_entry probe;
+			initialize_sql_expression_hashed_entry(&probe, cloned, 0, 1);
+			sql_expression_hashed_entry* dup = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->projection_exprs), &probe);
+			if(dup != NULL)
+			{
+				delete_clone_sql_expr(cloned);
+				logical_attr_def* attr = dup->value;
+				init_empty_dstring(access_name, 0);
+				if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
+					exit(-1);
+				return 1;
+			}
+
+			// otherwise add a fresh output column and cross-link it with its producing expression
+			dstring minted;
+			get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+			logical_attr_def* attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &minted);
+			deinit_dstring(&minted);
+
+			sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(cloned, 1, 1);
+			ent->value = attr;
+			attr->value = ent;
+			insert_in_hashmap(&(lo_p->projection_exprs), ent);
+
+			init_empty_dstring(access_name, 0);
+			if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
+				exit(-1);
+			return 1;
 		}
 
 		// case 6
 		case AGGREGATION_LOGI_OP :
 		{
-			// input_expr must be an aggregate call here, else get it split_inserted by parent plan
-			// pass it to the split insert call of the input operator, this would very likely be a projection and will search for the parent operator in parent plan to do it first and will return a name
-			// else pass the input params expressions of this aggregate to the input operator one by one get the name and place it as an aggregate function here in this operator, return the name of the aggregate function
-			break;
+			int is_aggregate_func_expr = 0;
+
+			// only aggregate function calls are produced here; it must be a function call AND the schema must
+			// confirm it is an aggregate - anything else (incl. group-by keys, handled elsewhere) fails here
+			if(input_expr->type == SQL_FUNCTION_CALL)
+			{
+				int func_type = sqi->fetch_function_types_by_name(&(input_expr->func_name), input_expr->aggregate_mode, sqi->schema_context);
+				if(func_type == 0)
+				{
+					(*error) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
+					return 0;
+				}
+				is_aggregate_func_expr = (func_type == AGGREGATE_FUNCTION);
+			}
+
+			if(is_aggregate_func_expr)
+			{
+				// check to ensure if the parent plan solved it, if yes we are done
+				if(split_insert_expression_via_parent_plan(input_expr, &access_name, lo_p, sqi, lqp_p, error))
+					return 1;
+				(*error) = 0;
+
+				// make sure every argument of the aggregate is evaluated by the input operator, collecting the
+				// unambiguous names in the same order as the param list
+				cy_uint param_count = get_element_count_arraylist(&(input_expr->param_expr_list));
+				dstring* names = (param_count > 0) ? malloc(sizeof(dstring) * param_count) : NULL;
+				for(cy_uint i = 0; i < param_count; i++)
+				{
+					const sql_expression* param = get_from_front_of_arraylist(&(input_expr->param_expr_list), i);
+					if(!split_insert_expression_for_consumer_operator(param, &(names[i]), lo_p->input_operator, sqi, lqp_p, error))
+					{
+						for(cy_uint j = 0; j < i; j++)
+							deinit_dstring(&(names[j]));
+						free(names);
+						if((*error) == LOGICAL_PLAN_SUCCESS)
+							(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+						return 0;
+					}
+				}
+
+				// clone the aggregate in one call, replacing its params (in their pre-order) with the resolved names
+				sql_expression* agg_clone = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &(input_expr->param_expr_list), names);
+				agg_clone->is_aggregate = 1;
+
+				for(cy_uint i = 0; i < param_count; i++)
+					deinit_dstring(&(names[i]));
+				free(names);
+
+				// add a new aggregate entry only if an identical one does not already exist
+				sql_expression_hashed_entry probe;
+				initialize_sql_expression_hashed_entry(&probe, agg_clone, 0, 1);
+				sql_expression_hashed_entry* dup = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), &probe);
+				if(dup != NULL)
+				{
+					delete_clone_sql_expr(agg_clone);
+					logical_attr_def* attr = dup->value;
+					init_empty_dstring(access_name, 0);
+					if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
+						exit(-1);
+					return 1;
+				}
+
+				// otherwise append a fresh aggregate-value column (after the keys) and cross-link it
+				dstring minted;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+				logical_attr_def* attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &minted);
+				deinit_dstring(&minted);
+
+				sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(agg_clone, 1, 1);
+				ent->value = attr;
+				attr->value = ent;
+				insert_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), ent);
+
+				init_empty_dstring(access_name, 0);
+				if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
+					exit(-1);
+				return 1;
+			}
+			else
+				return 0;
 		}
 	}
+
+	return 0;
 }
 
 // default constructor for the logical_operator
@@ -283,6 +503,7 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 		case AGGREGATION_LOGI_OP :
 		{
 			lo_p->agg_info.keys_count = 0;
+			initialize_sql_expression_hashmap(&(lo_p->agg_info.key_exprs), 10);
 			initialize_sql_expression_hashmap(&(lo_p->agg_info.aggregate_function_exprs), 10);
 			break;
 		}
@@ -788,6 +1009,7 @@ static void delete_logical_operator(logical_operator* lo_p)
 		}
 		case AGGREGATION_LOGI_OP :
 		{
+			remove_all_from_hashmap(&(lo_p->agg_info.key_exprs), &(notifier_interface){NULL, notify_delete_sql_expression_hashed_entry});
 			remove_all_from_hashmap(&(lo_p->agg_info.aggregate_function_exprs), &(notifier_interface){NULL, notify_delete_sql_expression_hashed_entry});
 			deinitialize_hashmap(&(lo_p->agg_info.aggregate_function_exprs));
 			break;
