@@ -170,7 +170,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 	// try getting it resolved by the parent operator
 	// again parent operator is what created this logical plan of lo_p, so only it's inputs are visible to the consumer of lo_p
 
-	if(lo_p->parent_plan->parent_operator->input_operator != NULL && reference_variable_from_operator(lo_p->parent_plan->parent_operator->input_operator, varible_name, varible_unambiguous_name))
+	if(lo_p->parent_plan->parent_operator->input_operator != NULL && reference_variable_from_consumer_operator(lo_p->parent_plan->parent_operator->input_operator, varible_name, varible_unambiguous_name))
 		return 1;
 
 	if((
@@ -181,7 +181,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 		lo_p->parent_plan->parent_operator->type == SEMI_JOIN_LOGI_OP  ||
 		lo_p->parent_plan->parent_operator->type == ANTI_JOIN_LOGI_OP
 	) && lo_p->parent_plan->parent_operator->right_input_operator != NULL
-	&& reference_variable_from_operator(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name))
+	&& reference_variable_from_consumer_operator(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name))
 		return 1;
 
 	return 0;
@@ -199,15 +199,13 @@ static int split_insert_expression_via_parent_plan(const sql_expression* input_e
 	if(po == NULL)
 		return 0;
 
-	int saved_error = (*error);
 	if(po->input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->input_operator, sqi, lqp_p, error))
 		return 1;
 
-	(*error) = saved_error;
+	(*error) = 0;
 	if(po->right_input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->right_input_operator, sqi, lqp_p, error))
 		return 1;
 
-	(*error) = saved_error;
 	return 0;
 }
 
@@ -239,18 +237,13 @@ static int split_insert_expression_for_consumer_operator(const sql_expression* i
 				return 1;
 			}
 
-			// if the input operator newly inserted it, we do the same
-			cy_uint input_count = get_attrs_count_in_logical_tuple_def(lo_p->input_operator->output_def);
-			cy_uint own_count = get_attrs_count_in_logical_tuple_def(lo_p->output_def);
-			logical_attr_def* own_attr;
-			if(in_attr->position_index == input_count - 1 && input_count == own_count + 1)
-			{
-				cy_uint prefix_len = get_char_count_dstring(&(lo_p->input_operator->output_def->name));
-				dstring leaf = get_dstring_pointing_to(get_byte_array_dstring(&inner_name) + prefix_len + 1, get_char_count_dstring(&inner_name) - prefix_len - 1);
+			// re-expose it through this operator's output under the same (leaf) name, reusing the column if we
+			// already exposed it. reuse the same name by removing the input tuple_def's name prefix (and the '.')
+			cy_uint prefix_len = get_char_count_dstring(&(lo_p->input_operator->output_def->name));
+			dstring leaf = get_dstring_pointing_to(get_byte_array_dstring(&inner_name) + prefix_len + 1, get_char_count_dstring(&inner_name) - prefix_len - 1);
+			logical_attr_def* own_attr = get_attr_def_by_name_from_logical_tuple_def(lo_p->output_def, &leaf);
+			if(own_attr == NULL)
 				own_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &leaf);
-			}
-			else
-				own_attr = get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, in_attr->position_index);
 
 			init_empty_dstring(access_name, 0);
 			if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(own_attr->name))))
@@ -409,7 +402,7 @@ static int split_insert_expression_for_consumer_operator(const sql_expression* i
 			if(is_aggregate_func_expr)
 			{
 				// check to ensure if the parent plan solved it, if yes we are done
-				if(split_insert_expression_via_parent_plan(input_expr, &access_name, lo_p, sqi, lqp_p, error))
+				if(split_insert_expression_via_parent_plan(input_expr, access_name, lo_p, sqi, lqp_p, error))
 					return 1;
 				(*error) = 0;
 
@@ -579,6 +572,83 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 
 static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
 
+void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p);
+
+// how the level-1 nodes of an expression that is stored as a single field (join/selection/count expr) get renamed
+typedef enum expression_resolution_mode expression_resolution_mode;
+enum expression_resolution_mode
+{
+	RESOLVE_IN_PRODUCER,     // split_insert each node into producer_op (its own output or down its input chain)
+	RESOLVE_IN_PARENT_PLAN,  // split_insert each node against the operators feeding producer_op's plan creator
+};
+
+// break expr into its level-1 variables and aggregate calls, rename each one by split_insert-ing it into the
+// chosen scope, clone expr with the unambiguous names, and return the clone (caller owns and stores it in a field).
+// if forbid_aggregates is set, any aggregate makes it fail with LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH.
+// returns NULL and sets *error on failure.
+static sql_expression* break_resolve_and_clone_expression(const sql_expression* expr, expression_resolution_mode mode, int forbid_aggregates, logical_operator* producer_op, const schema_query_interface* sqi, logical_query_plan* lqp_p, logical_plan_error* error)
+{
+	arraylist found;
+	(*error) = find_all_aggregates_and_variables_from_expr(expr, sqi, &found);
+	if(*error)
+		return NULL;
+	cy_uint n = get_element_count_arraylist(&found);
+
+	if(forbid_aggregates)
+	{
+		for(cy_uint i = 0; i < n; i++)
+		{
+			// find_all_aggregates_and_variables_from_expr only ever collects aggregate function calls (not scalar
+			// ones), so any SQL_FUNCTION_CALL present here is an aggregate
+			if(((const sql_expression*) get_from_front_of_arraylist(&found, i))->type == SQL_FUNCTION_CALL)
+			{
+				deinitialize_arraylist(&found);
+				(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
+				return NULL;
+			}
+		}
+	}
+
+	dstring* names = (n > 0) ? malloc(sizeof(dstring) * n) : NULL;
+	for(cy_uint i = 0; i < n; i++)
+	{
+		const sql_expression* node = get_from_front_of_arraylist(&found, i);
+		int ok;
+		if(mode == RESOLVE_IN_PARENT_PLAN)
+			ok = split_insert_expression_via_parent_plan(node, &(names[i]), producer_op, sqi, lqp_p, error);
+		else
+			ok = split_insert_expression_for_consumer_operator(node, &(names[i]), producer_op, sqi, lqp_p, error);
+		if(!ok)
+		{
+			if((*error) == LOGICAL_PLAN_SUCCESS)
+				(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+			for(cy_uint j = 0; j < i; j++)
+				deinit_dstring(&(names[j]));
+			free(names);
+			deinitialize_arraylist(&found);
+			return NULL;
+		}
+	}
+
+	sql_expression* cloned = clone_sql_expr_from_pre_ordered_naming_list(expr, &found, names);
+
+	for(cy_uint i = 0; i < n; i++)
+		deinit_dstring(&(names[i]));
+	free(names);
+	deinitialize_arraylist(&found);
+	return cloned;
+}
+
+// collect the sub-queries of expr and plan each of them under parent_operator (which must be fully built)
+static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
+{
+	arraylist sub_queries;
+	initialize_arraylist(&sub_queries, 0);
+	collect_all_sub_queries_from_expr(expr, &sub_queries);
+	process_logical_planning_for_sub_queries_of_operator(parent_operator, &sub_queries, sqi, error, lqp_p);
+	deinitialize_arraylist(&sub_queries);
+}
+
 // must be called only after the parent_operator containing these sub_queries is completely ready
 void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
 {
@@ -718,12 +788,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				lo_out_p = set_op;
 			}
 
-			// if has order by clause, create it
-
-			// if has offet clause, create it
-
-			// if has limit clause, create it
-
 			break;
 		}
 		case VALUES_QUERY :
@@ -777,35 +841,14 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						}
 						case ON_EXPR_JOIN_CONDITION :
 						{
-							// get aggregates from join_expr
-							arraylist aggregates;
-							int agg_err = find_all_aggregates_from_expr(jw->on_expr, sqi, &aggregates);
-							if(agg_err)
-							{
-								(*error) = agg_err;
-								return NULL;
-							}
-
-							// aggregates must be 0 (a join condition can not contain aggregate functions)
-							if(get_element_count_arraylist(&aggregates) > 0)
-							{
-								deinitialize_arraylist(&aggregates);
-								(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
-								return NULL;
-							}
-							deinitialize_arraylist(&aggregates);
-
-							// clone the join expr, with its variables unambiguously referenced against the join's inputs
-							join_op->join_expr = clone_sql_expression_using_unambiguous_variable_names(jw->on_expr, join_op, error);
+							// break the ON expression into variables (no aggregates allowed in a join condition),
+							// rename each against the join's own output (which already holds both inputs) and clone
+							join_op->join_expr = break_resolve_and_clone_expression(jw->on_expr, RESOLVE_IN_PRODUCER, 1, join_op, sqi, lqp_p, error);
 							if((*error))
 								return NULL;
 
-							// find out all sub_queries in join_expr, process them in the list using the above function
-							arraylist sub_queries;
-							initialize_arraylist(&sub_queries, 0);
-							collect_all_sub_queries_from_expr(jw->on_expr, &sub_queries);
-							process_logical_planning_for_sub_queries_of_operator(join_op, &sub_queries, sqi, error, lqp_p);
-							deinitialize_arraylist(&sub_queries);
+							// plan all sub-queries of the ON expression under the now-ready join operator
+							plan_sub_queries_of_expression(jw->on_expr, join_op, sqi, error, lqp_p);
 							if((*error))
 								return NULL;
 
@@ -837,66 +880,251 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				deinit_dstring(&interim_where_op_name);
 				where_op->input_operator = scanned_input;
 
-				{
-					// get aggregates from join_expr
-					arraylist aggregates;
-					int agg_err = find_all_aggregates_from_expr(dql->select_query.where_expr, sqi, &aggregates);
-					if(agg_err)
-					{
-						(*error) = agg_err;
-						return NULL;
-					}
+				// a WHERE condition cannot contain aggregates; its variables reference the selection's input
+				where_op->selection_expr = break_resolve_and_clone_expression(dql->select_query.where_expr, RESOLVE_IN_PRODUCER, 1, scanned_input, sqi, lqp_p, error);
+				if((*error))
+					return NULL;
 
-					// aggregates must be 0 (a where condition can not contain aggregate functions)
-					if(get_element_count_arraylist(&aggregates) > 0)
-					{
-						deinitialize_arraylist(&aggregates);
-						(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
-						return NULL;
-					}
-					deinitialize_arraylist(&aggregates);
-
-					// clone the where expr, with its variables unambiguously referenced against the where's inputs
-					where_op->selection_expr = clone_sql_expression_using_unambiguous_variable_names(dql->select_query.where_expr, where_op, error);
-					if((*error))
-						return NULL;
-
-					// find out all sub_queries in join_expr, process them in the list using the above function
-					arraylist sub_queries;
-					initialize_arraylist(&sub_queries, 0);
-					collect_all_sub_queries_from_expr(where_op->selection_expr, &sub_queries);
-					process_logical_planning_for_sub_queries_of_operator(where_op, &sub_queries, sqi, error, lqp_p);
-					deinitialize_arraylist(&sub_queries);
-					if((*error))
-						return NULL;
-				}
+				plan_sub_queries_of_expression(dql->select_query.where_expr, where_op, sqi, error, lqp_p);
+				if((*error))
+					return NULL;
 
 				scanned_input = where_op;
 				lo_out_p = where_op;
 			}
 
-			// if has group by
-				// make projection operator for group by keys, ensure it has no aggregate function calls
-				// make aggregation operator with only keys
-				// make having operator, if it has one, again a selection operator like where clause, for any aggregate function make sure to add it in the aggregation operator
-				// make projection operator for final output
-			// else
-				// analyze all of above if block operators and the ones in order by clause, to see if they have aggregation function call and decide if aggregation having and last projection are needed or not
+			// GROUP BY: a pre-aggregation projection (that materializes each key expression) feeds an aggregation
+			// operator that keeps those keys. aggregate values are appended to the aggregation on demand, as
+			// having / projection / order-by reference them (through split_insert's aggregation case). resolving
+			// group-by KEYS for the later clauses is not wired in yet, so grouped queries may still be incomplete.
+			if(!is_empty_arraylist(&(dql->select_query.group_by)))
+			{
+				dstring proj_earlier_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_earlier_name, "proj", lqp_p);
+				logical_operator* proj_earlier_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_earlier_name, 10), lp_p);
+				deinit_dstring(&proj_earlier_name);
+				proj_earlier_op->input_operator = lo_out_p;
 
-			// note: if it has group-by or any aggregate call, then latter operators can only access group-by key attributes or aggregate functions on all the columns
+				dstring agg_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&agg_name, "aggr", lqp_p);
+				logical_operator* agg_op = get_new_logical_operator(AGGREGATION_LOGI_OP, get_new_logical_tuple_def(&agg_name, 10), lp_p);
+				deinit_dstring(&agg_name);
+				agg_op->input_operator = proj_earlier_op;
 
-			// if has order by clause, create it
+				for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->select_query.group_by)); i++)
+				{
+					const sql_expression* key_expr = get_from_front_of_arraylist(&(dql->select_query.group_by), i);
 
-			// add rename operator as and when needed
+					// materialize the key as a column of the pre-aggregation projection
+					dstring key_name;
+					if(!split_insert_expression_for_consumer_operator(key_expr, &key_name, proj_earlier_op, sqi, lqp_p, error))
+					{
+						if((*error) == LOGICAL_PLAN_SUCCESS)
+							(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+						return NULL;
+					}
 
-			// if has offet clause, create it
+					// mirror it as a key attribute of the aggregation output, and reference its (projection-owned)
+					// expression in the aggregation's key_exprs - unowned - for later equivalence checks
+					logical_attr_def* proj_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_earlier_op->output_def, &key_name);
+					sql_expression_hashed_entry* proj_entry = proj_attr->value;
+					deinit_dstring(&key_name);
 
-			// if has limit clause, create it
+					logical_attr_def* key_attr = push_back_new_attr_in_logical_tuple_def(agg_op->output_def, &(proj_attr->name));
+					agg_op->agg_info.keys_count++;
 
-			// process collected sub_queries, and process them right away
+					sql_expression_hashed_entry* key_ref = get_new_sql_expression_hashed_entry(proj_entry->key_expr, 0, 0); // unowned reference to the projection's clone
+					key_ref->value = key_attr;
+					key_attr->value = key_ref;
+					insert_in_hashmap(&(agg_op->agg_info.key_exprs), key_ref);
+				}
+
+				lo_out_p = agg_op;
+			}
+
+			// HAVING: a selection over the aggregation (or over the current input when there is no group by).
+			// aggregates are allowed and get appended to the aggregation when resolved against it
+			if(dql->select_query.having_expr != NULL)
+			{
+				dstring having_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&having_name, "havi", lqp_p);
+				logical_operator* having_op = get_new_logical_operator(SELECTION_LOGI_OP, get_new_logical_tuple_def(&having_name, 10), lp_p);
+				deinit_dstring(&having_name);
+				having_op->input_operator = lo_out_p;
+
+				having_op->selection_expr = break_resolve_and_clone_expression(dql->select_query.having_expr, RESOLVE_IN_PRODUCER, 0, lo_out_p, sqi, lqp_p, error);
+				if((*error))
+					return NULL;
+
+				plan_sub_queries_of_expression(dql->select_query.having_expr, having_op, sqi, error, lqp_p);
+				if((*error))
+					return NULL;
+
+				lo_out_p = having_op;
+			}
+
+			// final PROJECTION: one output column per projected expression. a lone "*" is treated as identity
+			// (no projection operator is added). an AS on any projection adds a RENAME on top.
+			{
+				const arraylist* projections = &(dql->select_query.projections);
+				cy_uint np = get_element_count_arraylist(projections);
+
+				int is_pure_star = 0;
+				if(np == 1)
+				{
+					const projection* only = get_from_front_of_arraylist(projections, 0);
+					if(only->projection_expr->type == SQL_VAR
+						&& compare_dstring(&(only->projection_expr->value), &get_dstring_pointing_to_literal_cstring("*")) == 0
+						&& is_empty_dstring(&(only->as)))
+						is_pure_star = 1;
+				}
+
+				if(!is_pure_star && np > 0)
+				{
+					dstring proj_name;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_name, "proj", lqp_p);
+					logical_operator* proj_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_name, 10), lp_p);
+					deinit_dstring(&proj_name);
+					proj_op->input_operator = lo_out_p;
+
+					dstring* proj_names = malloc(sizeof(dstring) * np);
+					int any_as = 0;
+					for(cy_uint i = 0; i < np; i++)
+					{
+						const projection* pr = get_from_front_of_arraylist(projections, i);
+						if(!split_insert_expression_for_consumer_operator(pr->projection_expr, &(proj_names[i]), proj_op, sqi, lqp_p, error))
+						{
+							if((*error) == LOGICAL_PLAN_SUCCESS)
+								(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+							for(cy_uint j = 0; j < i; j++)
+								deinit_dstring(&(proj_names[j]));
+							free(proj_names);
+							return NULL;
+						}
+						if(!is_empty_dstring(&(pr->as)))
+							any_as = 1;
+					}
+					lo_out_p = proj_op;
+
+					// plan the sub-queries of every projection now that the projection operator is fully built
+					for(cy_uint i = 0; i < np; i++)
+					{
+						const projection* pr = get_from_front_of_arraylist(projections, i);
+						plan_sub_queries_of_expression(pr->projection_expr, proj_op, sqi, error, lqp_p);
+						if((*error))
+						{
+							for(cy_uint j = 0; j < np; j++)
+								deinit_dstring(&(proj_names[j]));
+							free(proj_names);
+							return NULL;
+						}
+					}
+
+					// an AS on any projection means the output columns get renamed through a RENAME operator
+					if(any_as)
+					{
+						dstring rename_name;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&rename_name, "renm", lqp_p);
+						logical_operator* rename_op = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&rename_name, np), lp_p);
+						deinit_dstring(&rename_name);
+						rename_op->input_operator = proj_op;
+						for(cy_uint i = 0; i < np; i++)
+						{
+							const projection* pr = get_from_front_of_arraylist(projections, i);
+							logical_attr_def* src_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_op->output_def, &(proj_names[i]));
+							push_back_new_attr_in_logical_tuple_def(rename_op->output_def, is_empty_dstring(&(pr->as)) ? &(src_attr->name) : &(pr->as));
+						}
+						lo_out_p = rename_op;
+					}
+
+					for(cy_uint i = 0; i < np; i++)
+						deinit_dstring(&(proj_names[i]));
+					free(proj_names);
+				}
+			}
 
 			break;
 		}
+	}
+
+	// ORDER BY / OFFSET / LIMIT belong to the whole dql (both SET operations and SELECT) and sit on top of lo_out_p
+
+	if(lo_out_p != NULL && !is_empty_arraylist(&(dql->ordered_by)))
+	{
+		dstring sort_name;
+		get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&sort_name, "sort", lqp_p);
+		logical_operator* sort_op = get_new_logical_operator(SORT_LOGI_OP, get_new_logical_tuple_def(&sort_name, 10), lp_p);
+		deinit_dstring(&sort_name);
+		sort_op->input_operator = lo_out_p;
+
+		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
+		{
+			const order_by* ob = get_from_front_of_arraylist(&(dql->ordered_by), i);
+
+			// the sort key expression must be produced by the sort's input; split_insert through the pass-through
+			dstring key_name;
+			if(!split_insert_expression_for_consumer_operator(ob->ordering_expr, &key_name, sort_op, sqi, lqp_p, error))
+			{
+				if((*error) == LOGICAL_PLAN_SUCCESS)
+					(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+				return NULL;
+			}
+
+			logical_attr_def* key_attr = get_attr_def_by_identifier_from_logical_tuple_def(sort_op->output_def, &key_name);
+			deinit_dstring(&key_name);
+
+			// record the key's attribute; its value NULL means ascending, non-NULL means descending
+			if(is_full_arraylist(&(sort_op->sort_info.key_positions)) && !expand_arraylist(&(sort_op->sort_info.key_positions)))
+				exit(-1);
+			push_back_to_arraylist(&(sort_op->sort_info.key_positions), key_attr);
+			key_attr->value = (ob->dir == ORDER_BY_DESC) ? ((void*) key_attr) : NULL;
+			sort_op->sort_info.keys_count++;
+
+			plan_sub_queries_of_expression(ob->ordering_expr, sort_op, sqi, error, lqp_p);
+			if((*error))
+				return NULL;
+		}
+
+		lo_out_p = sort_op;
+	}
+
+	if(lo_out_p != NULL && dql->offset_expr != NULL)
+	{
+		dstring offset_name;
+		get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&offset_name, "offs", lqp_p);
+		logical_operator* offset_op = get_new_logical_operator(OFFSET_LOGI_OP, get_new_logical_tuple_def(&offset_name, 10), lp_p);
+		deinit_dstring(&offset_name);
+		offset_op->input_operator = lo_out_p;
+
+		// a count expression carries no columns of this query, so it is resolved against the parent plan
+		offset_op->count_expr = break_resolve_and_clone_expression(dql->offset_expr, RESOLVE_IN_PARENT_PLAN, 1, offset_op, sqi, lqp_p, error);
+		if((*error))
+			return NULL;
+
+		plan_sub_queries_of_expression(dql->offset_expr, offset_op, sqi, error, lqp_p);
+		if((*error))
+			return NULL;
+
+		lo_out_p = offset_op;
+	}
+
+	if(lo_out_p != NULL && dql->limit_expr != NULL)
+	{
+		dstring limit_name;
+		get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&limit_name, "limi", lqp_p);
+		logical_operator* limit_op = get_new_logical_operator(LIMIT_LOGI_OP, get_new_logical_tuple_def(&limit_name, 10), lp_p);
+		deinit_dstring(&limit_name);
+		limit_op->input_operator = lo_out_p;
+
+		limit_op->count_expr = break_resolve_and_clone_expression(dql->limit_expr, RESOLVE_IN_PARENT_PLAN, 1, limit_op, sqi, lqp_p, error);
+		if((*error))
+			return NULL;
+
+		plan_sub_queries_of_expression(dql->limit_expr, limit_op, sqi, error, lqp_p);
+		if((*error))
+			return NULL;
+
+		lo_out_p = limit_op;
 	}
 
 	((sql_dql*) dql)->logical_plan = lp_p; // holder only; not cleared on failure
