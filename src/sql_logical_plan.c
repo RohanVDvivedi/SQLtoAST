@@ -249,7 +249,7 @@ static int split_insert_expression_for_consumer_operator(const sql_expression* i
 		// case 6
 		case AGGREGATION_LOGI_OP :
 		{
-			// input_expr must be an aggregate call here
+			// input_expr must be an aggregate call here, else get it split_inserted by parent plan
 			// pass it to the split insert call of the input operator, this would very likely be a projection and will search for the parent operator in parent plan to do it first and will return a name
 			// else pass the input params expressions of this aggregate to the input operator one by one get the name and place it as an aggregate function here in this operator, return the name of the aggregate function
 			break;
