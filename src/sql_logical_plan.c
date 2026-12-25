@@ -239,6 +239,73 @@ static int reference_variable_from_operator(const logical_operator* lo_p, const 
 	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
 }
 
+static int disambiguate_variable_from_operator_output(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
+{
+	if(lo_p == NULL)
+		return 0;
+
+	int result = 0;
+
+	switch(lo_p->type)
+	{
+		// real sources, we do not go above them
+		case TABLE_SCAN_LOGI_OP :
+		case CTE_SCAN_LOGI_OP :
+		case RENAME_LOGI_OP :
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		{
+			logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, varible_name);
+			if(lad_p != NULL)
+			{
+				init_empty_dstring(varible_unambiguous_name, 0);
+				if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->input_operator->output_def->name)), printf_dstring_params(&(lad_p->name))))
+					exit(-1);
+				result = 1;
+			}
+			else if(lo_p->parent_plan->parent_operator != NULL) // this sub query lives in some parent operator, so check this operators inputs too
+			{
+				// this sub-query has access to every thing that it's parent operator can access from its input, but not the output of this parent operator
+
+				result = disambiguate_variable_from_operator_output(lo_p->parent_plan->parent_operator->input_operator, varible_name, varible_unambiguous_name);
+
+				if((result == 0) &&
+				(lo_p->type == INNER_JOIN_LOGI_OP || lo_p->type == LEFT_JOIN_LOGI_OP || lo_p->type == RIGHT_JOIN_LOGI_OP || lo_p->type == FULL_JOIN_LOGI_OP || lo_p->type == SEMI_JOIN_LOGI_OP || lo_p->type == ANTI_JOIN_LOGI_OP) &&
+				(lo_p->parent_plan->parent_operator->right_input_operator != NULL))
+					result = disambiguate_variable_from_operator_output(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name);
+			}
+
+			break;
+		}
+
+		// never the sources so go above them directly
+		case SELECTION_LOGI_OP :
+		case PROJECTION_LOGI_OP :
+		case AGGREGATION_LOGI_OP :
+		case SORT_LOGI_OP :
+		case DISTINCT_LOGI_OP :
+		case UNION_LOGI_OP :
+		case INTERSECT_LOGI_OP :
+		case EXCEPT_LOGI_OP :
+		case OFFSET_LOGI_OP :
+		case LIMIT_LOGI_OP :
+		{
+			result = disambiguate_variable_from_operator_output(lo_p->input_operator, varible_name, varible_unambiguous_name);
+			break;
+		}
+
+		// SEMI and ANTI join they should never show up here at thios stage of planning
+		default :
+		{
+			break;
+		}
+	}
+
+	return result;
+}
+
 static sql_expression* clone_sql_expression_using_unambiguous_variable_names(const sql_expression* input_expr, const logical_operator* lo_p, int* error)
 {
 	arraylist variables_in_original_expr;
