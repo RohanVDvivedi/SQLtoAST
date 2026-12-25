@@ -149,45 +149,42 @@ static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dst
 // get referenced variable
 
 // varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
-// lo_p is the operator that in it's expression addresses the variable_name
-static int reference_variable_from_operator(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
+// lo_p is the operator that may be producing variable_name
+static int reference_variable_from_consumer_operator(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
 {
 	if(lo_p == NULL)
 		return 0;
 
-	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, varible_name);
+	logical_attr_def* lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->output_def, varible_name);
 	if(lad_p != NULL)
 	{
 		init_empty_dstring(varible_unambiguous_name, 0);
-		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->input_operator->output_def->name)), printf_dstring_params(&(lad_p->name))))
+		if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(lad_p->name))))
 			exit(-1);
 		return 1;
-	}
-
-	if((
-		lo_p->type == INNER_JOIN_LOGI_OP ||
-		lo_p->type == LEFT_JOIN_LOGI_OP  ||
-		lo_p->type == RIGHT_JOIN_LOGI_OP ||
-		lo_p->type == FULL_JOIN_LOGI_OP  ||
-		lo_p->type == SEMI_JOIN_LOGI_OP  ||
-		lo_p->type == ANTI_JOIN_LOGI_OP
-	) && lo_p->right_input_operator != NULL)
-	{
-		lad_p = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->right_input_operator->output_def, varible_name);
-		if(lad_p != NULL)
-		{
-			init_empty_dstring(varible_unambiguous_name, 0);
-			if(!snprintf_dstring(varible_unambiguous_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->right_input_operator->output_def->name)), printf_dstring_params(&(lad_p->name))))
-				exit(-1);
-			return 1;
-		}
 	}
 
 	if(lo_p->parent_plan->parent_operator == NULL)
 		return 0;
 
 	// try getting it resolved by the parent operator
-	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
+	// again parent operator is what created this logical plan of lo_p, so only it's inputs are visible to the consumer of lo_p
+
+	if(lo_p->parent_plan->parent_operator->input_operator != NULL && reference_variable_from_operator(lo_p->parent_plan->parent_operator->input_operator, varible_name, varible_unambiguous_name))
+		return 1;
+
+	if((
+		lo_p->parent_plan->parent_operator->type == INNER_JOIN_LOGI_OP ||
+		lo_p->parent_plan->parent_operator->type == LEFT_JOIN_LOGI_OP  ||
+		lo_p->parent_plan->parent_operator->type == RIGHT_JOIN_LOGI_OP ||
+		lo_p->parent_plan->parent_operator->type == FULL_JOIN_LOGI_OP  ||
+		lo_p->parent_plan->parent_operator->type == SEMI_JOIN_LOGI_OP  ||
+		lo_p->parent_plan->parent_operator->type == ANTI_JOIN_LOGI_OP
+	) && lo_p->parent_plan->parent_operator->right_input_operator != NULL
+	&& reference_variable_from_operator(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name))
+		return 1;
+
+	return 0;
 }
 
 // for expressions like selection and join expression, you may want to find all variables and aggregates upfront and pass them indivudually so that they do not become no-op
