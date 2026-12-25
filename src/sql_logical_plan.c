@@ -149,6 +149,7 @@ static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dst
 // get referenced variable
 
 // varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
+// lo_p is the operator that in it's expression addresses the variable_name
 static int reference_variable_from_operator(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
 {
 	if(lo_p == NULL)
@@ -189,34 +190,74 @@ static int reference_variable_from_operator(const logical_operator* lo_p, const 
 	return reference_variable_from_operator(lo_p->parent_plan->parent_operator, varible_name, varible_unambiguous_name);
 }
 
-static sql_expression* clone_sql_expression_using_unambiguous_variable_names(const sql_expression* input_expr, const logical_operator* lo_p, int* error)
+// for expressions like selection and join expression, you may want to find all variables and aggregates upfront and pass them indivudually so that they do not become no-op
+// it is expected for the lo_p to contain the resolved expression in it's output anyhow by the returned access_name any how, if the return value is a sucees of 1
+// the returned name can them by used by the consumer operator, if the input_expr is a variable then we must be able to access it free without propogating it like that happens for parent query
+static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, const logical_operator* lo_p, int* error)
 {
-	arraylist variables_in_original_expr;
-	find_all_variables_from_expr(input_expr, &variables_in_original_expr);
-
-	dstring* unambiguous_variable_names = malloc(sizeof(dstring) * get_element_count_arraylist(&variables_in_original_expr));
-	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
+	switch(lo_p->type)
 	{
-		const sql_expression* var_expr = get_from_front_of_arraylist(&variables_in_original_expr, i);
-		if(!reference_variable_from_operator(lo_p, &(var_expr->value), &(unambiguous_variable_names[i])))
+		// case 1
+		// pass through cases make a new variable name if resolved and lets it flow through by inserting it as new name in the output on success from its parents
+		case SELECTION_LOGI_OP :
+		case OFFSET_LOGI_OP :
+		case LIMIT_LOGI_OP :
+		case SORT_LOGI_OP :
 		{
-			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-			for(cy_uint j = 0; j < i; j++)
-				deinit_dstring(&(unambiguous_variable_names[j]));
-			free(unambiguous_variable_names);
-			deinitialize_arraylist(&variables_in_original_expr);
-			return NULL;
+			break;
+		}
+
+		// case 2
+		// resolves only variables and not expressions returns the qualified name, does not recurse
+		case TABLE_SCAN_LOGI_OP :
+		case CTE_SCAN_LOGI_OP :
+		case RENAME_LOGI_OP :
+		{
+			break;
+		}
+
+		// case 3
+		// resolves only variables and not expressions and returns the qualified name from it's output, does not recurse
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		case SEMI_JOIN_LOGI_OP :
+		case ANTI_JOIN_LOGI_OP :
+		{
+			break;
+		}
+
+		// case 4
+		// resolves only variables and not expressions and returns the qualified name from it's output, does not recurse
+		case DISTINCT_LOGI_OP :
+		case UNION_LOGI_OP :
+		case INTERSECT_LOGI_OP :
+		case EXCEPT_LOGI_OP :
+		{
+			break;
+		}
+
+		// case 5
+		case PROJECTION_LOGI_OP :
+		{
+			// breaks the input_expr into list of variables and aggregate calls
+			// iterates through the list nameing them
+			// for variables look into resolving it 1 operator up, then the parent_operator, only insert a new name if resolved by the current parent plan, if it is resolved by the parent plan, then it is accessible to all just by name and no insert required
+			// for aggregates do the reverse, i.e. total 4 reursive split_insert_expression_for_consumer_operator calls
+			// clones and adds the new expression to the list with a new name and returns the qualified name
+			break;
+		}
+
+		// case 6
+		case AGGREGATION_LOGI_OP :
+		{
+			// input_expr must be an aggregate call here
+			// pass it to the split insert call of the input operator, this would very likely be a projection and will search for the parent operator in parent plan to do it first and will return a name
+			// else pass the input params expressions of this aggregate to the input operator one by one get the name and place it as an aggregate function here in this operator, return the name of the aggregate function
+			break;
 		}
 	}
-
-	sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &variables_in_original_expr, unambiguous_variable_names);
-
-	for(cy_uint i = 0; i < get_element_count_arraylist(&variables_in_original_expr); i++)
-		deinit_dstring(&(unambiguous_variable_names[i]));
-	free(unambiguous_variable_names);
-	deinitialize_arraylist(&variables_in_original_expr);
-
-	return cloned_expr;
 }
 
 // default constructor for the logical_operator
