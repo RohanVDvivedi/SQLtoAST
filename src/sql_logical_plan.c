@@ -967,57 +967,61 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 	logical_operator* lo_out_p = NULL;
 
+	// the final projection and the rename over it (if any), remembered so ORDER BY can materialize a
+	// computed sort key as a column of the projection and propagate it up through the rename. NULL for
+	// a SET operation (which has no final projection), in which case ORDER BY can only use output columns
+	logical_operator* projection_latter = NULL;
+	logical_operator* rename_latter = NULL;
+
 	switch(dql->type)
 	{
 		case SET_OPERATION :
 		{
+			logical_operator* left_input_op = process_logical_planning_for_dql(dql->set_operation.left, sqi, error, lp_p, lqp_p);
+			if(*error)
+				return NULL;
+
+			logical_operator* right_input_op = process_logical_planning_for_dql(dql->set_operation.right, sqi, error, lp_p, lqp_p);
+			if(*error)
+				return NULL;
+
+			if(get_attrs_count_in_logical_tuple_def(left_input_op->output_def) != get_attrs_count_in_logical_tuple_def(right_input_op->output_def))
 			{
-				logical_operator* left_input_op = process_logical_planning_for_dql(dql->set_operation.left, sqi, error, lp_p, lqp_p);
-				if(*error)
-					return NULL;
-
-				logical_operator* right_input_op = process_logical_planning_for_dql(dql->set_operation.right, sqi, error, lp_p, lqp_p);
-				if(*error)
-					return NULL;
-
-				if(get_attrs_count_in_logical_tuple_def(left_input_op->output_def) != get_attrs_count_in_logical_tuple_def(right_input_op->output_def))
-				{
-					(*error) = LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH;
-					return NULL;
-				}
-
-				dstring interim_set_op_name;
-				logical_operator_type set_type;
-				switch(dql->set_operation.op_type)
-				{
-					case SQL_SET_INTERSECT :
-					{
-						set_type = INTERSECT_LOGI_OP;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "inter", lqp_p);
-						break;
-					}
-					case SQL_SET_UNION :
-					{
-						set_type = UNION_LOGI_OP;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "union", lqp_p);
-						break;
-					}
-					case SQL_SET_EXCEPT :
-					{
-						set_type = EXCEPT_LOGI_OP;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "excep", lqp_p);
-						break;
-					}
-				}
-				logical_operator* set_op = get_new_logical_operator(set_type, get_new_logical_tuple_def(&interim_set_op_name, 10), lp_p);
-				set_op->left_input_operator = left_input_op;
-				set_op->right_input_operator = right_input_op;
-				set_op->set_op_is_all = (dql->set_operation.op_mod == SQL_RESULT_SET_ALL);
-				deinit_dstring(&interim_set_op_name);
-				push_back_all_from_logical_tuple_def(set_op->output_def, left_input_op->output_def, 0);
-
-				lo_out_p = set_op;
+				(*error) = LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH;
+				return NULL;
 			}
+
+			dstring interim_set_op_name;
+			logical_operator_type set_type;
+			switch(dql->set_operation.op_type)
+			{
+				case SQL_SET_INTERSECT :
+				{
+					set_type = INTERSECT_LOGI_OP;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "inter", lqp_p);
+					break;
+				}
+				case SQL_SET_UNION :
+				{
+					set_type = UNION_LOGI_OP;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "union", lqp_p);
+					break;
+				}
+				case SQL_SET_EXCEPT :
+				{
+					set_type = EXCEPT_LOGI_OP;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_set_op_name, "excep", lqp_p);
+					break;
+				}
+			}
+			logical_operator* set_op = get_new_logical_operator(set_type, get_new_logical_tuple_def(&interim_set_op_name, 10), lp_p);
+			set_op->left_input_operator = left_input_op;
+			set_op->right_input_operator = right_input_op;
+			set_op->set_op_is_all = (dql->set_operation.op_mod == SQL_RESULT_SET_ALL);
+			deinit_dstring(&interim_set_op_name);
+			push_back_all_from_logical_tuple_def(set_op->output_def, left_input_op->output_def, 0);
+
+			lo_out_p = set_op;
 
 			break;
 		}
@@ -1072,9 +1076,15 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						}
 						case ON_EXPR_JOIN_CONDITION :
 						{
-							// resolve the ON expression against the join's own output (which already holds both
-							// inputs); split_insert returns a clone whose variables reference that output
-							join_op->join_expr = split_insert_expression_for_consumer_operator(jw->on_expr, join_op, sqi, lqp_p, error);
+							// resolve the ON expression against the join's two inputs in turn, so its variables
+							// reference those inputs (e.g. "e.dept_id", "d.id") rather than the join's own output.
+							// the final check then validates it : no aggregates, and every variable accessible
+							// from one of the join's inputs (or the parent plan)
+							sql_expression* on_via_left = split_insert_expression_for_consumer_operator(jw->on_expr, join_op->left_input_operator, sqi, lqp_p, error);
+							if((*error))
+								return NULL;
+							join_op->join_expr = split_insert_expression_for_consumer_operator(on_via_left, join_op->right_input_operator, sqi, lqp_p, error);
+							delete_clone_sql_expr(on_via_left);
 							if((*error))
 								return NULL;
 							if(!has_no_1_level_aggregates_and_has_only_accessible_variables(join_op->join_expr, join_op, sqi, error))
@@ -1115,7 +1125,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 				// a WHERE condition is resolved against the selection's input; it must stay simple :
 				// the final check rejects any level-1 aggregate and any variable the input cannot produce
-				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, scanned_input, sqi, lqp_p, error);
+				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, where_op->input_operator, sqi, lqp_p, error);
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(where_op->selection_expr, where_op, sqi, error))
@@ -1356,6 +1366,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				}
 				free(clones);
 				lo_out_p = proj_op;
+				projection_latter = proj_op; // remembered for ORDER BY key materialization
 
 				// plan the sub-queries of every projection now that the projection operator is fully built
 				for(cy_uint i = 0; i < np; i++)
@@ -1383,6 +1394,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					push_back_new_attr_in_logical_tuple_def(rename_op->output_def, is_empty_dstring(&(pr->as)) ? &(src_attr->name) : &(pr->as));
 				}
 				lo_out_p = rename_op;
+				rename_latter = rename_op; // remembered for ORDER BY key propagation
 			}
 
 			break;
@@ -1399,25 +1411,49 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		deinit_dstring(&sort_name);
 		sort_op->input_operator = lo_out_p;
 
+		// the number of real output columns, before any sort-key materialization appends extra ones
+		cy_uint real_output_count = get_attrs_count_in_logical_tuple_def(lo_out_p->output_def);
+
 		for(cy_uint i = 0; i < get_element_count_arraylist(&(dql->ordered_by)); i++)
 		{
 			const order_by* ob = get_from_front_of_arraylist(&(dql->ordered_by), i);
 
-			// the sort is a pass-through consumer : resolving the ordering expression against the sort itself
-			// makes case 1 mirror any freshly produced column up into the sort's own output, so the key column
-			// lands here directly
+			// cheap path : the sort is a pass-through, so resolving the ordering expression against the sort
+			// mirrors any column its input already produces (an output column or alias) into the sort's own
+			// output and re-qualifies the result to it. if that yields a column, that is the sort key
 			sql_expression* key_clone = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
-
-			// case 1 re-qualified the result to the sort's own output, so the ordering expression must be a
-			// single variable naming one of the sort's output columns
 			logical_attr_def* key_attr = (key_clone->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(sort_op->output_def, &(key_clone->value)) : NULL;
 			delete_clone_sql_expr(key_clone);
+
+			// otherwise the key is a column the output does not already carry (an unselected column reachable
+			// only past a rename, or a computed expression) : materialize it in the final projection, expose
+			// it up through the rename if one sits between, and mirror it into the sort as a new key column
 			if(key_attr == NULL)
 			{
-				(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-				return NULL;
+				if(projection_latter == NULL)
+				{
+					(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
+					return NULL;
+				}
+
+				sql_expression* materialized = split_insert_expression_for_consumer_operator(ob->ordering_expr, projection_latter, sqi, lqp_p, error);
+				if(*error)
+					return NULL;
+				logical_attr_def* proj_key = (materialized->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(projection_latter->output_def, &(materialized->value)) : NULL;
+				delete_clone_sql_expr(materialized);
+				if(proj_key == NULL)
+				{
+					(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
+					return NULL;
+				}
+
+				logical_attr_def* input_key = proj_key;
+				if(rename_latter != NULL) // the rename maps positionally, so append the new column to it too
+					input_key = push_back_new_attr_in_logical_tuple_def(rename_latter->output_def, &(proj_key->name));
+
+				key_attr = push_back_new_attr_in_logical_tuple_def(sort_op->output_def, &(input_key->name));
 			}
 
 			// record the key's attribute; its value NULL means ascending, non-NULL means descending
@@ -1433,6 +1469,37 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		}
 
 		lo_out_p = sort_op;
+
+		// a sort key we had to materialize (here or through case 1's push-down) leaves the sort carrying
+		// columns the query never asked for; cap it with an identity projection that keeps only the real
+		// output columns (all its projection expressions are plain variables), dropping the extras
+		if(get_attrs_count_in_logical_tuple_def(sort_op->output_def) > real_output_count)
+		{
+			dstring skim_name;
+			get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&skim_name, "proj", lqp_p);
+			logical_operator* skim_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&skim_name, 10), lp_p);
+			deinit_dstring(&skim_name);
+			skim_op->input_operator = sort_op;
+
+			for(cy_uint i = 0; i < real_output_count; i++)
+			{
+				const logical_attr_def* src = get_attr_def_by_position_from_logical_tuple_def(sort_op->output_def, i);
+
+				dstring vname;
+				init_empty_dstring(&vname, 0);
+				if(!snprintf_dstring(&vname, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(sort_op->output_def->name)), printf_dstring_params(&(src->name))))
+					exit(-1);
+				sql_expression* v = new_valued_sql_expr(SQL_VAR, vname);
+
+				logical_attr_def* a = push_back_new_attr_in_logical_tuple_def(skim_op->output_def, &(src->name));
+				sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(v, 1, 0);
+				ent->value = a;
+				a->value = ent;
+				insert_in_hashmap(&(skim_op->projection_exprs), ent);
+			}
+
+			lo_out_p = skim_op;
+		}
 	}
 
 	if(lo_out_p != NULL && dql->offset_expr != NULL)
