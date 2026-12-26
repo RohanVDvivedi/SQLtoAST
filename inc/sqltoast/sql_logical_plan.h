@@ -114,6 +114,8 @@ struct logical_operator
 	logical_tuple_def* output_def; // output definition of all tuples output from this operator
 
 	logical_plan* parent_plan; // logical plan, that this operator is part of
+
+	cy_uint plan_index; // index of this operator in parent_plan
 };
 
 /*

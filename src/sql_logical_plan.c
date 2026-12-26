@@ -767,6 +767,7 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 	lo_p->output_def = output_def;
 
 	lo_p->parent_plan = parent_plan;
+	lo_p->plan_index = get_element_count_arraylist(&(parent_plan->operators));
 
 	// every operator belongs to its plan; keep it there so teardown frees it
 	if(is_full_arraylist(&(parent_plan->operators)) && !expand_arraylist(&(parent_plan->operators)))
