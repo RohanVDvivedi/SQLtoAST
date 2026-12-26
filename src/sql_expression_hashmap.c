@@ -63,3 +63,56 @@ void initialize_sql_expression_hashmap(hashmap* expr_map, cy_uint initial_bucket
 	if(!initialize_hashmap(expr_map, ELEMENTS_AS_LINKEDLIST_INSERT_AT_HEAD, initial_bucket_count, &simple_hasher(hash_entry), &simple_comparator(compare_entry), offsetof(sql_expression_hashed_entry, embed_node_for_sql_expression_hashmap)))
 		exit(-1);
 }
+
+#include<sqltoast/sql_expression_iter.h>
+
+typedef struct expr_matcher_context expr_matcher_context;
+struct expr_matcher_context
+{
+	const hashmap* expr_map;
+
+	arraylist* matching_sub_expr;
+	arraylist* matching_expr_map_entries;
+};
+
+static traversal_status expr_matcher_pre_order_callback(const sql_expression* expr, void* context)
+{
+	expr_matcher_context* em_context = context;
+
+	sql_expression_hashed_entry expr_ent;
+	initialize_sql_expression_hashed_entry(&expr_ent, (sql_expression*)expr, 0, 0); // second 0 makes no difference here
+
+	const sql_expression_hashed_entry* matched_entry = find_equals_in_hashmap(em_context->expr_map, &expr_ent);
+
+	if(matched_entry != NULL)
+	{
+		if(is_full_arraylist(em_context->matching_sub_expr) && !expand_arraylist(em_context->matching_sub_expr))
+			exit(-1);
+		push_back_to_arraylist(em_context->matching_sub_expr, expr);
+
+		if(is_full_arraylist(em_context->matching_expr_map_entries) && !expand_arraylist(em_context->matching_expr_map_entries))
+			exit(-1);
+		push_back_to_arraylist(em_context->matching_expr_map_entries, matched_entry);
+	}
+
+	deinitialize_sql_expression_hashed_entry(&expr_ent);
+
+	if(matched_entry != NULL)
+		return SKIP_CHILD_ITERATION;
+	else
+		return CONTINUE_ITERATION;
+}
+
+void matching_keys_from_sql_expression_hashmap(sql_expression* expr, const hashmap* expr_map, arraylist* matching_sub_expr, arraylist* matching_expr_map_entries)
+{
+	initialize_arraylist(matching_sub_expr, 0);
+	initialize_arraylist(matching_expr_map_entries, 0);
+
+	expr_matcher_context em_context = {
+		.expr_map = expr_map,
+		.matching_sub_expr = matching_sub_expr,
+		.matching_expr_map_entries = matching_expr_map_entries,
+	};
+
+	iterate_over_sql_expr(expr, expr_matcher_pre_order_callback, NULL, &em_context);
+}

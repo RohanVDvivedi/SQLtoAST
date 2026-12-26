@@ -31,4 +31,8 @@ void initialize_sql_expression_hashmap(hashmap* expr_map, cy_uint initial_bucket
 
 // remaining methods do not matter much, you can just use it as a cutlery hashmap
 
+// utility function to find matching sections in an expression from the hashmap
+
+void matching_keys_from_sql_expression_hashmap(sql_expression* expr, const hashmap* expr_map, arraylist* matching_sub_expr, arraylist* matching_expr_map_entries);
+
 #endif
