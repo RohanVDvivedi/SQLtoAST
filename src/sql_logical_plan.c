@@ -476,90 +476,28 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 6
 		case AGGREGATION_LOGI_OP :
 		{
-			int is_aggregate_func_expr = 0;
+			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p, sqi, lqp_p, error);
+			if(*error)
+				return NULL;
 
-			// only aggregate function calls are produced here; it must be a function call AND the schema must
-			// confirm it is an aggregate - anything else (incl. group-by keys, handled elsewhere) fails here
-			if(input_expr->type == SQL_FUNCTION_CALL)
-			{
-				int func_type = sqi->fetch_function_types_by_name(&(input_expr->func_name), input_expr->aggregate_mode, sqi->schema_context);
-				if(func_type == 0)
-				{
-					(*error) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
-					return 0;
-				}
-				is_aggregate_func_expr = (func_type == AGGREGATE_FUNCTION);
-			}
+			// TODO
 
-			if(is_aggregate_func_expr)
-			{
-				// check to ensure if the parent plan solved it, if yes we are done
-				if(split_insert_expression_via_parent_plan(input_expr, access_name, lo_p, sqi, lqp_p, error))
-					return 1;
-				(*error) = 0;
+			// find maching key_exprs in the cloned_expr is replace then with new name as per lo_p->output_def "." attr name
 
-				// make sure every argument of the aggregate is evaluated by the input operator, collecting the
-				// unambiguous names in the same order as the param list
-				cy_uint param_count = get_element_count_arraylist(&(input_expr->param_expr_list));
-				dstring* names = (param_count > 0) ? malloc(sizeof(dstring) * param_count) : NULL;
-				for(cy_uint i = 0; i < param_count; i++)
-				{
-					const sql_expression* param = get_from_front_of_arraylist(&(input_expr->param_expr_list), i);
-					if(!split_insert_expression_for_consumer_operator(param, &(names[i]), lo_p->input_operator, sqi, lqp_p, error))
-					{
-						for(cy_uint j = 0; j < i; j++)
-							deinit_dstring(&(names[j]));
-						free(names);
-						if((*error) == LOGICAL_PLAN_SUCCESS)
-							(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-						return 0;
-					}
-				}
+			// then do the same with already existing aggregate_function_exprs, and put in new name
 
-				// clone the aggregate in one call, replacing its params (in their pre-order) with the resolved names
-				sql_expression* agg_clone = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &(input_expr->param_expr_list), names);
-				agg_clone->is_aggregate = 1;
+			// next list out all 1 level deep aggregates and variables
+			// skip the variables and for each aggregate do split_insert_expression_for_consumer_operator(input_expr, lo_p, sqi, lqp_p, error);
+				// if this clone for each one of the attributes ends being just a variable
+				// then make a stand alone name and a aggregate expression
+				// uniquely insert it in the aggregate_function_expr
+				// and a attr_name must be inserted in the list, and a pointer to this expression in another arraylist for cloning
 
-				for(cy_uint i = 0; i < param_count; i++)
-					deinit_dstring(&(names[i]));
-				free(names);
-
-				// add a new aggregate entry only if an identical one does not already exist
-				sql_expression_hashed_entry probe;
-				initialize_sql_expression_hashed_entry(&probe, agg_clone, 0, 1);
-				sql_expression_hashed_entry* dup = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), &probe);
-				if(dup != NULL)
-				{
-					delete_clone_sql_expr(agg_clone);
-					logical_attr_def* attr = dup->value;
-					init_empty_dstring(access_name, 0);
-					if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
-						exit(-1);
-					return 1;
-				}
-
-				// otherwise append a fresh aggregate-value column (after the keys) and cross-link it
-				dstring minted;
-				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
-				logical_attr_def* attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &minted);
-				deinit_dstring(&minted);
-
-				sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(agg_clone, 1, 1);
-				ent->value = attr;
-				attr->value = ent;
-				insert_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), ent);
-
-				init_empty_dstring(access_name, 0);
-				if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(attr->name))))
-					exit(-1);
-				return 1;
-			}
-			else
-				return 0;
+			// do the final clone and return the cloned_expr
 		}
 	}
 
-	return 0;
+	return NULL;
 }
 
 // default constructor for the logical_operator
