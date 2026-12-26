@@ -290,7 +290,8 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			// get matching attr names list
 			dstring* matching_attrs_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_attrs));
 			for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
-				init_copy_dstring(&matching_attrs_names[i], &(((const logical_attr_def*)get_from_front_of_arraylist(&matching_attrs, i))->name));
+				if(!snprintf_dstring(&matching_attrs_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(((const logical_attr_def*)get_from_front_of_arraylist(&matching_attrs, i))->name))))
+					exit(-1);
 
 			// construct cloned_expr
 			sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &matched_sub_exprs, matching_attrs_names);
@@ -396,7 +397,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_expr_map_entries); i++)
 					init_copy_dstring(&matching_expr_map_entry_names[i], &(((const logical_attr_def*)(((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_expr_map_entries, i))->value))->name));
 
-				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matched_sub_exprs, matching_expr_map_entry_names);
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matched_sub_exprs, &matching_expr_map_entry_names);
 				delete_clone_sql_expr(cloned_expr);
 				cloned_expr = cloned_expr1;
 
@@ -409,9 +410,33 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				deinitialize_arraylist(&matching_expr_map_entries);
 			}
 
-			// get all variables and 
+			// get all variables that are in the input operator and need to be carry forwarded
 			{
+				arraylist matched_sub_exprs;
+				arraylist matching_attrs;
+				matching_attrs_from_logical_tuple_def(cloned_expr, lo_p->input_operator->output_def, &matched_sub_exprs, &matching_attrs);
 
+				dstring* matching_attrs_name = malloc(sizeof(dstring) * get_element_count_arraylist(matching_attrs));
+
+				// TODO
+				// for each one of the matching_attrs
+					// get its attr name
+					// make a sql_var expression, with value equal to input_operator output def "." attr name
+					// inserting it in the lo_p->projection_exprs, if one already exists get its name
+					// put the new name use existing if one already exists or lo_p->output_def_name "." attr name
+					// put this  unambiguous name in matching_attrs_name
+
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matched_sub_exprs, &matching_attrs);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+
+				// destroy matching names
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
+					deinit_dstring(&matching_attrs_name[i]);
+				free(matching_attrs_name);
+
+				deinitialize_arraylist(&matched_sub_exprs);
+				deinitialize_arraylist(&matching_attrs);
 			}
 
 			return cloned_expr;
