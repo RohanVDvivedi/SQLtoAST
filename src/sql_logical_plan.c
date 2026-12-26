@@ -192,6 +192,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 /*
 	This function takes in an expression for it's own consumer operator and returns a new sql_expression that can be possibly executed by it's consumer all on it's own, if everything goes well
 	The consumer then should check if the expression can be executed by it, by referencing all variables to it's inputs or parents and make sure aggregate functions are absent to ensure that it can simply execute it from incomming tuple
+	This function's task is to give out a clone that only has expression that is easily solvable using the producer's lo_p's output_def
 */
 
 // NULL return means error
