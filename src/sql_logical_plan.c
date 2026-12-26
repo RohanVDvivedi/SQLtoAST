@@ -442,9 +442,17 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				arraylist matching_expr_map_entries;
 				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->projection_exprs), &matching_sub_exprs, &matching_expr_map_entries);
 
+				// each matched sub-expression is replaced by a reference to the column this projection already
+				// computes it as; that reference must be tuple-qualified ("<this output tuple>.<attr>") so it
+				// stays resolvable downstream - a bare attr name has no tuple and cannot be referenced
 				dstring* matching_expr_map_entry_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_expr_map_entries));
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_expr_map_entries); i++)
-					init_copy_dstring(&matching_expr_map_entry_names[i], &(((const logical_attr_def*)(((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_expr_map_entries, i))->value))->name));
+				{
+					const logical_attr_def* computed_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_expr_map_entries, i))->value;
+					init_empty_dstring(&matching_expr_map_entry_names[i], 0);
+					if(!snprintf_dstring(&matching_expr_map_entry_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(computed_attr->name))))
+						exit(-1);
+				}
 
 				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_expr_map_entry_names);
 				delete_clone_sql_expr(cloned_expr);
