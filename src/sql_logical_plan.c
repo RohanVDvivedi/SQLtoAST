@@ -254,30 +254,15 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case SORT_LOGI_OP :
 		{
 			// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
-			dstring inner_name;
-			if(!split_insert_expression_for_consumer_operator(input_expr, &inner_name, lo_p->input_operator, sqi, lqp_p, error))
-				return 0;
+			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, &inner_name, lo_p->input_operator, sqi, lqp_p, error);
+			if(*error)
+				return NULL;
 
-			logical_attr_def* in_attr = get_attr_def_by_identifier_from_logical_tuple_def(lo_p->input_operator->output_def, &inner_name);
-			if(in_attr == NULL)
-			{
-				(*access_name) = inner_name;
-				return 1;
-			}
+			// if new attributes were added to input operator reflect them here
+			for(cy_uint i = get_attrs_count_in_logical_tuple_def(lo_p->output_def); i < get_attrs_count_in_logical_tuple_def(lo_p->input_operator->output_def); i++)
+				push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(lo_p->input_operator->output_def, i)->name));
 
-			// re-expose it through this operator's output under the same (leaf) name, reusing the column if we
-			// already exposed it. reuse the same name by removing the input tuple_def's name prefix (and the '.')
-			cy_uint prefix_len = get_char_count_dstring(&(lo_p->input_operator->output_def->name));
-			dstring leaf = get_dstring_pointing_to(get_byte_array_dstring(&inner_name) + prefix_len + 1, get_char_count_dstring(&inner_name) - prefix_len - 1);
-			logical_attr_def* own_attr = get_attr_def_by_name_from_logical_tuple_def(lo_p->output_def, &leaf);
-			if(own_attr == NULL)
-				own_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &leaf);
-
-			init_empty_dstring(access_name, 0);
-			if(!snprintf_dstring(access_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(own_attr->name))))
-				exit(-1);
-			deinit_dstring(&inner_name);
-			return 1;
+			return cloned;
 		}
 
 		// case 2
