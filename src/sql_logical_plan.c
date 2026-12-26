@@ -650,7 +650,23 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 							return NULL;
 						}
 
-						if(reduced_param->type != SQL_VAR)
+						// the parameter must reduce to a plain variable that this aggregation can actually feed to
+						// the aggregate : either one produced by its own input, or one of its own group-key
+						// columns (an aggregate over a group key, e.g. max(x) ... group by x, is legitimate). a
+						// variable that is neither (e.g. a column of a table reached only through a sub-query's
+						// correlation, like count(b.id) arriving at an aggregation over a) does not belong to this
+						// aggregation, so the aggregate is skipped and left in its original form for the right scope
+						int param_accessible = 0;
+						if(reduced_param->type == SQL_VAR)
+						{
+							dstring reduced_param_accessible_name;
+							if(reference_variable_from_consumer_operator(lo_p->input_operator, &(reduced_param->value), &reduced_param_accessible_name))
+							{
+								deinit_dstring(&reduced_param_accessible_name);
+								param_accessible = 1;
+							}
+						}
+						if(!param_accessible)
 						{
 							delete_clone_sql_expr(reduced_param);
 							all_params_are_vars = 0;
