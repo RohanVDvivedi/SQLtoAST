@@ -1860,7 +1860,7 @@ static void print_logical_operator(const logical_operator* lo_p, int tabs)
 		case AGGREGATION_LOGI_OP :
 		{
 			print_tabs(tabs + 1);
-			printf("group keys: %" PRIu32 " (first %" PRIu32 " output columns)\n", lo_p->agg_info.keys_count, lo_p->agg_info.keys_count);
+			printf("group keys: %" PRIu_cy_uint " (first %" PRIu_cy_uint " output columns)\n", lo_p->agg_info.keys_count, lo_p->agg_info.keys_count);
 			break;
 		}
 		case SORT_LOGI_OP :
