@@ -74,7 +74,7 @@ static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_ca
 	{
 		int func_type = faavfec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faavfec->sqi->schema_context);
 
-		if(func_type == 0)
+				if(func_type == 0)
 		{
 			(*(faavfec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
 			return EXIT_ITERATION;
@@ -84,9 +84,10 @@ static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_ca
 			if(is_full_arraylist(faavfec->found) && !expand_arraylist(faavfec->found))
 				exit(-1);
 			push_back_to_arraylist(faavfec->found, expr);
+			return SKIP_CHILD_ITERATION;
 		}
-
-		return SKIP_CHILD_ITERATION;
+		else
+			return CONTINUE_ITERATION;
 	}
 	else if(expr->type == SQL_VAR)
 	{
