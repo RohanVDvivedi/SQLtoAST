@@ -758,8 +758,7 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 		}
 		case SORT_LOGI_OP :
 		{
-			lo_p->sort_info.keys_count = 0;
-			initialize_arraylist(&(lo_p->sort_info.key_positions), 10);
+			initialize_arraylist(&(lo_p->sort_key_attrs), 10);
 			break;
 		}
 		case INNER_JOIN_LOGI_OP :
@@ -1504,11 +1503,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			}
 
 			// record the key's attribute; its value NULL means ascending, non-NULL means descending
-			if(is_full_arraylist(&(sort_op->sort_info.key_positions)) && !expand_arraylist(&(sort_op->sort_info.key_positions)))
+			if(is_full_arraylist(&(sort_op->sort_key_attrs)) && !expand_arraylist(&(sort_op->sort_key_attrs)))
 				exit(-1);
-			push_back_to_arraylist(&(sort_op->sort_info.key_positions), key_attr);
+			push_back_to_arraylist(&(sort_op->sort_key_attrs), key_attr);
 			key_attr->value = (ob->dir == ORDER_BY_DESC) ? ((void*) key_attr) : NULL;
-			sort_op->sort_info.keys_count++;
 
 			plan_sub_queries_of_expression(ob->ordering_expr, sort_op, sqi, error, lqp_p);
 			if((*error))
@@ -1711,7 +1709,7 @@ static void delete_logical_operator(logical_operator* lo_p)
 		}
 		case SORT_LOGI_OP :
 		{
-			deinitialize_arraylist(&(lo_p->sort_info.key_positions));
+			deinitialize_arraylist(&(lo_p->sort_key_attrs));
 			break;
 		}
 		case INNER_JOIN_LOGI_OP :
@@ -1867,9 +1865,9 @@ static void print_logical_operator(const logical_operator* lo_p, int tabs)
 		{
 			print_tabs(tabs + 1);
 			printf("sort keys:\n");
-			for(cy_uint i = 0; i < get_element_count_arraylist(&(lo_p->sort_info.key_positions)); i++)
+			for(cy_uint i = 0; i < get_element_count_arraylist(&(lo_p->sort_key_attrs)); i++)
 			{
-				const logical_attr_def* k = get_from_front_of_arraylist(&(lo_p->sort_info.key_positions), i);
+				const logical_attr_def* k = get_from_front_of_arraylist(&(lo_p->sort_key_attrs), i);
 				print_tabs(tabs + 2);
 				printf("[%" PRIu_cy_uint "] " printf_dstring_format " %s\n", k->position_index, printf_dstring_params(&(k->name)), (k->value != NULL) ? "DESC" : "ASC");
 			}

@@ -80,14 +80,6 @@ struct aggregation_info
 	hashmap aggregate_function_exprs; // has pointers to actual clones sql_expressions that only takes in input params as variables from input_operator's output_def
 };
 
-typedef struct sort_info sort_info;
-struct sort_info
-{
-	cy_uint keys_count;
-	arraylist key_positions; // keys are not necessarily the first keys_count number of attributes in the output, so the arraylist of those keys pointers in the output_def are placed here
-	// their value if NULL, means ascending, if value is not NULL it means descending
-};
-
 typedef struct logical_plan logical_plan;
 
 typedef struct logical_operator logical_operator;
@@ -107,7 +99,7 @@ struct logical_operator
 		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
 		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions whose variables pointing to attributes in input_operator's output_def
 		aggregation_info agg_info;					// type = AGGREGATION_LOGI_OP
-		sort_info sort_info;						// type = SORT_LOGI_OP
+		arraylist sort_key_attrs;					// type = SORT_LOGI_OP -> keys are not necessarily the first keys_count number of attributes in the output, so the arraylist of those keys pointers in the output_def are placed here, sort_key_attrs[i] == NULL then ASC else DESC
 		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def
 		unsigned int set_op_is_all:1;				// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
 		sql_expression* count_expr;					// type = OFFSET_LOGI_OP LIMIT_LOGI_OP -> has variables pointing to output_def of parent_operator
