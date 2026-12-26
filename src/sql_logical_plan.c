@@ -1,3 +1,6 @@
+#include<stdio.h>
+#include<inttypes.h>
+
 #include<sqltoast/sql_logical_plan.h>
 
 /*
@@ -24,6 +27,28 @@
 
 #include<stdlib.h>
 #include<inttypes.h>
+
+char const * const logical_operator_names[] = {
+	[TABLE_SCAN_LOGI_OP]  = "TABLE_SCAN",
+	[CTE_SCAN_LOGI_OP]    = "CTE_SCAN",
+	[SELECTION_LOGI_OP]   = "SELECTION",
+	[PROJECTION_LOGI_OP]  = "PROJECTION",
+	[RENAME_LOGI_OP]      = "RENAME",
+	[AGGREGATION_LOGI_OP] = "AGGREGATION",
+	[SORT_LOGI_OP]        = "SORT",
+	[DISTINCT_LOGI_OP]    = "DISTINCT",
+	[INNER_JOIN_LOGI_OP]  = "INNER_JOIN",
+	[LEFT_JOIN_LOGI_OP]   = "LEFT_JOIN",
+	[RIGHT_JOIN_LOGI_OP]  = "RIGHT_JOIN",
+	[FULL_JOIN_LOGI_OP]   = "FULL_JOIN",
+	[SEMI_JOIN_LOGI_OP]   = "SEMI_JOIN",
+	[ANTI_JOIN_LOGI_OP]   = "ANTI_JOIN",
+	[UNION_LOGI_OP]       = "UNION",
+	[INTERSECT_LOGI_OP]   = "INTERSECT",
+	[EXCEPT_LOGI_OP]      = "EXCEPT",
+	[OFFSET_LOGI_OP]      = "OFFSET",
+	[LIMIT_LOGI_OP]       = "LIMIT",
+};
 
 // delete function declarations to keep handy
 
@@ -1738,4 +1763,179 @@ void delete_logical_query_plan(logical_query_plan* lqp_p)
 	deinitialize_arraylist(&(lqp_p->sub_queries));
 
 	free(lqp_p);
+}
+
+// ---------------------------------------------------------------------------
+// debug printing of a logical query plan
+// ---------------------------------------------------------------------------
+
+static void print_tabs(int tabs)
+{
+	for(int i = 0; i < tabs; i++)
+		printf("\t");
+}
+
+// prints a single sql_expression inline (or <none> if NULL)
+static void print_sql_expression_inline(const sql_expression* expr)
+{
+	if(expr == NULL)
+	{
+		printf("<none>");
+		return;
+	}
+	dstring s;
+	init_empty_dstring(&s, 0);
+	snprint_sql_expr(&s, expr);
+	printf(printf_dstring_format, printf_dstring_params(&s));
+	deinit_dstring(&s);
+}
+
+static void print_logical_operator(const logical_operator* lo_p, int tabs)
+{
+	if(lo_p == NULL)
+		return;
+
+	print_tabs(tabs);
+	printf("#%"PRIu_cy_uint " %s  ->  " printf_dstring_format, lo_p->plan_index, logical_operator_names[lo_p->type], printf_dstring_params(&(lo_p->output_def->name)));
+	if(lo_p->right_input_operator != NULL)
+		printf("  [left=#%" PRIu_cy_uint ", right=#%" PRIu_cy_uint "]", lo_p->left_input_operator->plan_index, lo_p->right_input_operator->plan_index);
+	else if(lo_p->input_operator != NULL)
+		printf("  [input=#%" PRIu_cy_uint "]", lo_p->input_operator->plan_index);
+	printf("\n");
+
+	// output columns in position-index order, with the expression that produces each (if any)
+	print_tabs(tabs + 1);
+	printf("output:\n");
+	for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(lo_p->output_def); i++)
+	{
+		const logical_attr_def* a = get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, i);
+		print_tabs(tabs + 2);
+		printf("[%" PRIu_cy_uint "] " printf_dstring_format, i, printf_dstring_params(&(a->name)));
+
+		// PROJECTION and AGGREGATION columns carry the expression that computes them, via attr->value,
+		// which points to a sql_expression_hashed_entry whose key_expr is that expression
+		if((lo_p->type == PROJECTION_LOGI_OP || lo_p->type == AGGREGATION_LOGI_OP) && a->value != NULL)
+		{
+			if(lo_p->type == AGGREGATION_LOGI_OP)
+				printf(" %s", (i < lo_p->agg_info.keys_count) ? "(group key)" : "(aggregate)");
+			printf(" = ");
+			print_sql_expression_inline(((const sql_expression_hashed_entry*) a->value)->key_expr);
+		}
+		printf("\n");
+	}
+
+	// operator-specific expression(s) / info
+	switch(lo_p->type)
+	{
+		case SELECTION_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("filter: ");
+			print_sql_expression_inline(lo_p->selection_expr);
+			printf("\n");
+			break;
+		}
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		case SEMI_JOIN_LOGI_OP :
+		case ANTI_JOIN_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("on: ");
+			print_sql_expression_inline(lo_p->join_expr);
+			printf("\n");
+			break;
+		}
+		case OFFSET_LOGI_OP :
+		case LIMIT_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("count: ");
+			print_sql_expression_inline(lo_p->count_expr);
+			printf("\n");
+			break;
+		}
+		case AGGREGATION_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("group keys: %" PRIu32 " (first %" PRIu32 " output columns)\n", lo_p->agg_info.keys_count, lo_p->agg_info.keys_count);
+			break;
+		}
+		case SORT_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("sort keys:\n");
+			for(cy_uint i = 0; i < get_element_count_arraylist(&(lo_p->sort_info.key_positions)); i++)
+			{
+				const logical_attr_def* k = get_from_front_of_arraylist(&(lo_p->sort_info.key_positions), i);
+				print_tabs(tabs + 2);
+				printf("[%" PRIu_cy_uint "] " printf_dstring_format " %s\n", k->position_index, printf_dstring_params(&(k->name)), (k->value != NULL) ? "DESC" : "ASC");
+			}
+			break;
+		}
+		case UNION_LOGI_OP :
+		case INTERSECT_LOGI_OP :
+		case EXCEPT_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("all: %s\n", lo_p->set_op_is_all ? "yes" : "no");
+			break;
+		}
+		default :
+			break;
+	}
+}
+
+static void print_logical_plan(const logical_plan* lp_p, int tabs)
+{
+	if(lp_p == NULL)
+		return;
+
+	print_tabs(tabs);
+	if(!is_empty_dstring(&(lp_p->cte_name)))
+		printf("PLAN (CTE " printf_dstring_format ")", printf_dstring_params(&(lp_p->cte_name)));
+	else
+		printf("PLAN");
+
+	if(lp_p->parent_operator != NULL)
+		printf("  [spawned by parent operator #%" PRIu_cy_uint "]", lp_p->parent_operator->plan_index);
+	printf("  operators=%" PRIu_cy_uint "\n", get_element_count_arraylist(&(lp_p->operators)));
+
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(lp_p->operators)); i++)
+		print_logical_operator((const logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), i), tabs + 1);
+}
+
+// callback used to print each CTE plan held in the cte_queries hashmap
+static void print_cte_logical_plan(const void* data, const void* additional_params)
+{
+	print_logical_plan((const logical_plan*) data, *((const int*) additional_params));
+}
+
+void print_logical_query_plan(const logical_query_plan* lqp_p)
+{
+	if(lqp_p == NULL)
+	{
+		printf("LOGICAL QUERY PLAN : <null>\n");
+		return;
+	}
+
+	printf("LOGICAL QUERY PLAN\n");
+
+	printf("\tMAIN QUERY\n");
+	print_logical_plan(lqp_p->main_query, 2);
+
+	if(get_element_count_hashmap(&(lqp_p->cte_queries)) > 0)
+	{
+		printf("\tCTE QUERIES\n");
+		int cte_tabs = 2;
+		for_each_in_hashmap(&(lqp_p->cte_queries), print_cte_logical_plan, &cte_tabs);
+	}
+
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(lqp_p->sub_queries)); i++)
+	{
+		printf("\tSUB-QUERY %" PRIu64 "\n", (uint64_t) i);
+		print_logical_plan((const logical_plan*) get_from_front_of_arraylist(&(lqp_p->sub_queries), i), 2);
+	}
 }

@@ -29,7 +29,7 @@ typedef enum logical_operator_type logical_operator_type;
 enum logical_operator_type
 {
 	// source operator
-	TABLE_SCAN_LOGI_OP,            // logical_tuple_def same as table, values in it becomes NULL
+	TABLE_SCAN_LOGI_OP = 0,        // logical_tuple_def same as table, values in it becomes NULL
 	CTE_SCAN_LOGI_OP,              // logical_tuple_def same as cte's output_def, values in it becomes NULL
 
 	// unary operators
@@ -67,6 +67,8 @@ enum logical_operator_type
 	OFFSET_LOGI_OP,               // logical_tuple_def same as table, values in it becomes NULL
 	LIMIT_LOGI_OP,                // logical_tuple_def same as table, values in it becomes NULL
 };
+
+extern char const * const logical_operator_names[];
 
 typedef struct logical_operator logical_operator;
 
@@ -168,5 +170,9 @@ enum logical_plan_error
 logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
 
 void delete_logical_query_plan(logical_query_plan* lqp_p);
+
+// debug print of the whole logical query plan (main query, CTEs and sub-queries), each operator
+// identified by its plan_index so the operator chain can be followed without operator pointers
+void print_logical_query_plan(const logical_query_plan* lqp_p);
 
 #endif
