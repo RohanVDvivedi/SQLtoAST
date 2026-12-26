@@ -10,7 +10,7 @@
 
 logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* schema_context)
 {
-	if(compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("a")))
+	if(0 == compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("a")))
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
@@ -19,7 +19,7 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("z"));
 		return ltd_p;
 	}
-	else if(compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("b")))
+	else if(0 == compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("b")))
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
@@ -30,7 +30,7 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("a_id"));
 		return ltd_p;
 	}
-	else if(compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("emp")))
+	else if(0 == compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("emp")))
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
@@ -41,7 +41,7 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("yoe"));
 		return ltd_p;
 	}
-	else if(compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("t")))
+	else if(0 == compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("t")))
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
@@ -52,7 +52,7 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("y"));
 		return ltd_p;
 	}
-	else if(compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("dep")))
+	else if(0 == compare_dstring(table_name, &get_dstring_pointing_to_literal_cstring("dep")))
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
@@ -63,31 +63,32 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("total_count"));
 		return ltd_p;
 	}
+	else
 		return NULL;
 }
 
 int fetch_function_types_by_name(const dstring* function_name, set_op_mod aggregate_mode, void* schema_context)
 {
-	if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("count")))
+	if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("count")))
 		return AGGREGATE_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("min")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("min")))
 		return AGGREGATE_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("max")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("max")))
 		return AGGREGATE_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("sum")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("sum")))
 		return AGGREGATE_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("avg")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("avg")))
 		return AGGREGATE_FUNCTION;
 	// ----------------------------------------
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("substring")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("substring")))
 		return EXPRESSIONED_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("now")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("now")))
 		return EXPRESSIONED_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("abs")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("abs")))
 		return EXPRESSIONED_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("floor")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("floor")))
 		return EXPRESSIONED_FUNCTION;
-	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("ceil")))
+	else if(0 == case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("ceil")))
 		return EXPRESSIONED_FUNCTION;
 	else
 		return 0;
