@@ -777,74 +777,43 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 
 // get/create logical plan for the given logical query plan recursively
 
-static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
-
-void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p);
-
-// how the level-1 nodes of an expression that is stored as a single field (join/selection/count expr) get renamed
-typedef enum expression_resolution_mode expression_resolution_mode;
-enum expression_resolution_mode
-{
-	RESOLVE_IN_PRODUCER,     // split_insert each node into producer_op (its own output or down its input chain)
-	RESOLVE_IN_PARENT_PLAN,  // split_insert each node against the operators feeding producer_op's plan creator
-};
-
-// break expr into its level-1 variables and aggregate calls, rename each one by split_insert-ing it into the
-// chosen scope, clone expr with the unambiguous names, and return the clone (caller owns and stores it in a field).
-// if forbid_aggregates is set, any aggregate makes it fail with LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH.
-// returns NULL and sets *error on failure.
-static sql_expression* break_resolve_and_clone_expression(const sql_expression* expr, expression_resolution_mode mode, int forbid_aggregates, logical_operator* producer_op, const schema_query_interface* sqi, logical_query_plan* lqp_p, logical_plan_error* error)
+// every return split_insert gets passed to here so that we can know if it is safe to put in where join-on, group by or any other clause
+// here lo_p is the operator that is going to accept this as expression inside of it
+static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql_expression* cloned_expr, logical_operator* lo_p)
 {
 	arraylist found;
 	(*error) = find_all_aggregates_and_variables_from_expr(expr, sqi, &found);
 	if(*error)
 		return NULL;
-	cy_uint n = get_element_count_arraylist(&found);
 
-	if(forbid_aggregates)
+	for(cy_uint i = 0; i < get_element_count_arraylist(&found); i++)
 	{
-		for(cy_uint i = 0; i < n; i++)
+		sql_expression* node = get_from_front_of_arraylist(&found, i);
+		if(node->type == SQL_VAR)
 		{
-			// find_all_aggregates_and_variables_from_expr only ever collects aggregate function calls (not scalar
-			// ones), so any SQL_FUNCTION_CALL present here is an aggregate
-			if(((const sql_expression*) get_from_front_of_arraylist(&found, i))->type == SQL_FUNCTION_CALL)
+			dstring varible_unambiguous_name;
+			if(!reference_variable_from_consumer_operator(lo_p->input_operator, &(node->value), &varible_unambiguous_name)
+			 && lo_p->right_input_operator != NULL && !reference_variable_from_consumer_operator(lo_p->right_input_operator, &(node->value), &varible_unambiguous_name))
 			{
 				deinitialize_arraylist(&found);
-				(*error) = LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH;
-				return NULL;
+				return 0;
 			}
+			deinit_dstring(&varible_unambiguous_name);
+			continue;
 		}
-	}
-
-	dstring* names = (n > 0) ? malloc(sizeof(dstring) * n) : NULL;
-	for(cy_uint i = 0; i < n; i++)
-	{
-		const sql_expression* node = get_from_front_of_arraylist(&found, i);
-		int ok;
-		if(mode == RESOLVE_IN_PARENT_PLAN)
-			ok = split_insert_expression_via_parent_plan(node, &(names[i]), producer_op, sqi, lqp_p, error);
 		else
-			ok = split_insert_expression_for_consumer_operator(node, &(names[i]), producer_op, sqi, lqp_p, error);
-		if(!ok)
 		{
-			if((*error) == LOGICAL_PLAN_SUCCESS)
-				(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-			for(cy_uint j = 0; j < i; j++)
-				deinit_dstring(&(names[j]));
-			free(names);
 			deinitialize_arraylist(&found);
-			return NULL;
+			return 0;
 		}
 	}
 
-	sql_expression* cloned = clone_sql_expr_from_pre_ordered_naming_list(expr, &found, names);
-
-	for(cy_uint i = 0; i < n; i++)
-		deinit_dstring(&(names[i]));
-	free(names);
-	deinitialize_arraylist(&found);
-	return cloned;
+	return 1;
 }
+
+static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, const schema_query_interface* sqi, logical_plan_error* error, logical_plan* lp_p, logical_query_plan* lqp_p);
+
+static void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p);
 
 // collect the sub-queries of expr and plan each of them under parent_operator (which must be fully built)
 static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
@@ -857,7 +826,7 @@ static void plan_sub_queries_of_expression(const sql_expression* expr, logical_o
 }
 
 // must be called only after the parent_operator containing these sub_queries is completely ready
-void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
+static void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
 {
 	for(cy_uint i = 0 ; i < get_element_count_arraylist(sub_queries); i++)
 	{
