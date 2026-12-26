@@ -189,32 +189,59 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 
 // ---- helpers used only by split_insert_expression_for_consumer_operator ----
 
-static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+/*
+	This function takes in an expression for it's own consumer operator and returns a new sql_expression that can be possibly executed by it's consumer all on it's own, if everything goes well
+	The consumer then should check if the expression can be executed by it, by referencing all variables to it's inputs or parents and make sure aggregate functions are absent to ensure that it can simply execute it from incomming tuple
+*/
 
-// resolve/produce input_expr against the correlation scope of lo_p's plan: the operators feeding the
-// operator that created this plan (its parent_operator's inputs), NOT the parent_operator's own output
-static int split_insert_expression_via_parent_plan(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+// NULL return means error
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+
+static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	logical_operator* po = lo_p->parent_plan->parent_operator;
 	if(po == NULL)
 		return 0;
 
-	if(po->input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->input_operator, sqi, lqp_p, error))
-		return 1;
+	sql_expression* result = input_expr;
 
-	(*error) = 0;
-	if(po->right_input_operator != NULL && split_insert_expression_for_consumer_operator(input_expr, access_name, po->right_input_operator, sqi, lqp_p, error))
-		return 1;
+	sql_expression* cloned1 = NULL;
+	sql_expression* cloned2 = NULL;
 
-	return 0;
+	// po-s inputs are the producers now
+
+	if(po->input_operator != NULL)
+	{
+		cloned1 = split_insert_expression_for_consumer_operator(result, access_name, po->input_operator, sqi, lqp_p, error)
+		if(*error)
+		{
+			result = NULL;
+			goto EXIT;
+		}
+		result = cloned1;
+	}
+
+	if(po->right_input_operator != NULL)
+	{
+		cloned2 = split_insert_expression_for_consumer_operator(result, access_name, po->right_input_operator, sqi, lqp_p, error)
+		if(*error)
+		{
+			result = NULL;
+			goto EXIT;
+		}
+	}
+
+	EXIT:;
+
+	if(cloned1 != NULL && cloned1 != input_expr && cloned1 != result)
+		delete_clone_sql_expr(cloned1);
+	if(cloned2 != NULL && cloned2 != input_expr && cloned2 != result)
+		delete_clone_sql_expr(cloned2);
+
+	return result;
 }
 
-// for expressions like selection and join expression, you may want to find all variables and aggregates upfront and pass them indivudually so that they do not become no-op
-// it is expected for the lo_p to contain the resolved expression in it's output anyhow by the returned access_name any how, if the return value is a sucees of 1
-// the returned name can them by used by the consumer operator, if the input_expr is a variable then we must be able to access it free without propogating it like that happens for parent query
-// sqi is needed because the projection case classifies the level-1 nodes of input_expr into
-// variables and aggregate calls via find_all_aggregates_and_variables_from_expr; lqp_p mints output column names
-static int split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
