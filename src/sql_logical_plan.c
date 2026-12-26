@@ -537,62 +537,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			if(*error)
 				return NULL;
 
-			// replace every sub-expression that is one of this aggregation's group-by keys with a
-			// reference to the key column it produces : "<this output tuple>.<key attr>"
-			{
-				arraylist matching_sub_exprs;
-				arraylist matching_key_entries;
-				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.key_exprs), &matching_sub_exprs, &matching_key_entries);
-
-				dstring* matching_key_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_key_entries));
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
-				{
-					const logical_attr_def* key_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_key_entries, i))->value;
-					init_empty_dstring(&matching_key_names[i], 0);
-					if(!snprintf_dstring(&matching_key_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(key_attr->name))))
-						exit(-1);
-				}
-
-				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_key_names);
-				delete_clone_sql_expr(cloned_expr);
-				cloned_expr = cloned_expr1;
-
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
-					deinit_dstring(&matching_key_names[i]);
-				free(matching_key_names);
-
-				deinitialize_arraylist(&matching_sub_exprs);
-				deinitialize_arraylist(&matching_key_entries);
-			}
-
-			// replace every sub-expression already computed as an aggregate of this aggregation with a
-			// reference to the column it produces : "<this output tuple>.<aggregate attr>"
-			{
-				arraylist matching_sub_exprs;
-				arraylist matching_agg_entries;
-				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.aggregate_function_exprs), &matching_sub_exprs, &matching_agg_entries);
-
-				dstring* matching_agg_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_agg_entries));
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
-				{
-					const logical_attr_def* agg_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_agg_entries, i))->value;
-					init_empty_dstring(&matching_agg_names[i], 0);
-					if(!snprintf_dstring(&matching_agg_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(agg_attr->name))))
-						exit(-1);
-				}
-
-				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_agg_names);
-				delete_clone_sql_expr(cloned_expr);
-				cloned_expr = cloned_expr1;
-
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
-					deinit_dstring(&matching_agg_names[i]);
-				free(matching_agg_names);
-
-				deinitialize_arraylist(&matching_sub_exprs);
-				deinitialize_arraylist(&matching_agg_entries);
-			}
-
 			// whatever is left at level 1 : add each new aggregate as a column of this aggregation
 			// (computed over the input operator's variables) and rewrite it to reference that column.
 			// bare variables remaining here are not group-by keys and cannot be produced by an
@@ -741,6 +685,62 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				free(new_aggregate_names);
 				deinitialize_arraylist(&new_aggregate_sub_exprs);
 				deinitialize_arraylist(&aggregates_and_variables);
+			}
+
+			// replace every sub-expression that is one of this aggregation's group-by keys with a
+			// reference to the key column it produces : "<this output tuple>.<key attr>"
+			{
+				arraylist matching_sub_exprs;
+				arraylist matching_key_entries;
+				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.key_exprs), &matching_sub_exprs, &matching_key_entries);
+
+				dstring* matching_key_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_key_entries));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
+				{
+					const logical_attr_def* key_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_key_entries, i))->value;
+					init_empty_dstring(&matching_key_names[i], 0);
+					if(!snprintf_dstring(&matching_key_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(key_attr->name))))
+						exit(-1);
+				}
+
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_key_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
+					deinit_dstring(&matching_key_names[i]);
+				free(matching_key_names);
+
+				deinitialize_arraylist(&matching_sub_exprs);
+				deinitialize_arraylist(&matching_key_entries);
+			}
+
+			// replace every sub-expression already computed as an aggregate of this aggregation with a
+			// reference to the column it produces : "<this output tuple>.<aggregate attr>"
+			{
+				arraylist matching_sub_exprs;
+				arraylist matching_agg_entries;
+				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.aggregate_function_exprs), &matching_sub_exprs, &matching_agg_entries);
+
+				dstring* matching_agg_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_agg_entries));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
+				{
+					const logical_attr_def* agg_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_agg_entries, i))->value;
+					init_empty_dstring(&matching_agg_names[i], 0);
+					if(!snprintf_dstring(&matching_agg_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(agg_attr->name))))
+						exit(-1);
+				}
+
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_agg_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
+					deinit_dstring(&matching_agg_names[i]);
+				free(matching_agg_names);
+
+				deinitialize_arraylist(&matching_sub_exprs);
+				deinitialize_arraylist(&matching_agg_entries);
 			}
 
 			return cloned_expr;
