@@ -196,9 +196,9 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 */
 
 // NULL return means error
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
 
-static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	logical_operator* po = lo_p->parent_plan->parent_operator;
 	if(po == NULL)
@@ -242,7 +242,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 	return result;
 }
 
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, dstring* access_name, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
