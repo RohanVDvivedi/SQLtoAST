@@ -215,3 +215,51 @@ logical_tuple_def* get_intersecting_attributes_for_logical_tuple_defs(const dstr
 
 	return ltd_p;
 }
+
+#include<sqltoast/sql_expression_iter.h>
+
+typedef struct expr_matcher_context expr_matcher_context;
+struct expr_matcher_context
+{
+	const logical_tuple_def* ltd_p;
+
+	arraylist* matching_sub_expr;
+	arraylist* matching_attrs;
+};
+
+static traversal_status expr_matcher_pre_order_callback(const sql_expression* expr, void* context)
+{
+	expr_matcher_context* em_context = context;
+
+	const logical_attr_def* matched_attr = NULL;
+
+	if(expr->type == SQL_VAR && (matched_attr = get_attr_def_by_identifier_from_logical_tuple_def(em_context->ltd_p, &(expr->value))) != NULL)
+	{
+		if(is_full_arraylist(em_context->matching_sub_expr) && !expand_arraylist(em_context->matching_sub_expr))
+			exit(-1);
+		push_back_to_arraylist(em_context->matching_sub_expr, expr);
+
+		if(is_full_arraylist(em_context->matching_attrs) && !expand_arraylist(em_context->matching_attrs))
+			exit(-1);
+		push_back_to_arraylist(em_context->matching_attrs, matched_attr);
+	}
+
+	if(matched_attr != NULL)
+		return SKIP_CHILD_ITERATION;
+	else
+		return CONTINUE_ITERATION;
+}
+
+void matching_attrs_from_logical_tuple_def(const sql_expression* expr, const logical_tuple_def* ltd_p, arraylist* matching_sub_expr, arraylist* matching_attrs)
+{
+	initialize_arraylist(matching_sub_expr, 0);
+	initialize_arraylist(matching_attrs, 0);
+
+	expr_matcher_context em_context = {
+		.ltd_p = ltd_p,
+		.matching_sub_expr = matching_sub_expr,
+		.matching_attrs = matching_attrs,
+	};
+
+	iterate_over_sql_expr(expr, expr_matcher_pre_order_callback, NULL, &em_context);
+}

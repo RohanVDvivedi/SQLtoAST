@@ -58,4 +58,9 @@ void delete_logical_tuple_def(logical_tuple_def* ltd_p);
 
 logical_tuple_def* get_intersecting_attributes_for_logical_tuple_defs(const dstring* name, const logical_tuple_def* ltd1_p, const logical_tuple_def* ltd2_p);
 
+#include<sqltoast/sql_expression.h>
+
+// uses variables as identifiers to get matches
+void matching_attrs_from_logical_tuple_def(const sql_expression* expr, const logical_tuple_def* ltd_p, arraylist* matching_sub_expr, arraylist* matching_attrs);
+
 #endif
