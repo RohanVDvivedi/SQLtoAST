@@ -282,19 +282,35 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case INTERSECT_LOGI_OP :
 		case EXCEPT_LOGI_OP :
 		{
-			// the following logical operator types happen to be source operators they happen to only give out scanned and joined data
-			// so if you are looking for a variable you are not allowed to scan their input operators
-			if(input_expr->type == SQL_VAR)
-			{
-				if(reference_variable_from_consumer_operator(lo_p, &(input_expr->value), access_name))
-					return 1;
-			}
+			// these are out source boundary operators, so if you can resolve them from this operators outputs we are done
+			arraylist matched_sub_exprs;
+			arraylist matching_attrs;
+			matching_attrs_from_logical_tuple_def(input_expr, lo_p->output_def, &matched_sub_exprs, &matching_attrs);
 
-			// a non-variable expression cannot be produced by these operators at this level; it can only be
-			// a reference satisfied entirely by the enclosing plan (the parent query plan), so pass it as-is to the parent plan
-			if(split_insert_expression_via_parent_plan(input_expr, access_name, lo_p, sqi, lqp_p, error))
-				return 1;
-			return 0;
+			// get matching attr names list
+			dstring* matching_attrs_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_attrs));
+			for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
+				init_copy_dstring(&matching_attrs_names[i], &(((const logical_attr_def*)get_from_front_of_arraylist(&matching_attrs, i))->name));
+
+			// construct cloned_expr
+			sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &matched_sub_exprs, matching_attrs_names);
+
+			// destroy matching names
+			for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
+				deinit_dstring(&matching_attrs_names[i]);
+			free(matching_attrs_names);
+
+			deinitialize_arraylist(&matched_sub_exprs);
+			deinitialize_arraylist(&matching_attrs);
+
+			// what ever is left could be expressions/variables from parent plan
+			sql_expression* cloned_expr1 = split_insert_expression_via_parent_plan(cloned_expr, access_name, lo_p, sqi, lqp_p, error);
+			delete_clone_sql_expr(cloned_expr);
+			if(*error)
+				return NULL;
+
+			// return final cloned expr
+			return cloned_expr1;
 		}
 
 		// case 5
