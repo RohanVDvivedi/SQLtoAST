@@ -221,7 +221,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 */
 
 // NULL return means error
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
 
 static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
@@ -238,7 +238,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 
 	if(po->input_operator != NULL)
 	{
-		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->input_operator, sqi, lqp_p, error);
+		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->input_operator, 0, sqi, lqp_p, error);
 		delete_clone_sql_expr(result);
 		if(*error)
 			return NULL;
@@ -247,7 +247,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 
 	if(po->right_input_operator != NULL)
 	{
-		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->right_input_operator, sqi, lqp_p, error);
+		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->right_input_operator, 0, sqi, lqp_p, error);
 		delete_clone_sql_expr(result);
 		if(*error)
 			return NULL;
@@ -257,7 +257,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 	return result;
 }
 
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
@@ -269,7 +269,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case SORT_LOGI_OP :
 		{
 			// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
-			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
+			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 0, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
@@ -364,7 +364,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 5
 		case PROJECTION_LOGI_OP :
 		{
-			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
+			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 0, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
@@ -399,6 +399,9 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				}
 
 				deinitialize_arraylist(&accessibles_found);
+
+				if(is_consumer_aggregate_operator)
+					resolvable_by_projection = 0;
 
 				if(resolvable_by_projection)
 				{
@@ -533,7 +536,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 6
 		case AGGREGATION_LOGI_OP :
 		{
-			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
+			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 1, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
@@ -578,7 +581,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 					for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)); a++)
 					{
 						const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
-						sql_expression* reduced_param = split_insert_expression_for_consumer_operator(param, lo_p->input_operator, sqi, lqp_p, error);
+						sql_expression* reduced_param = split_insert_expression_for_consumer_operator(param, lo_p->input_operator, 0, sqi, lqp_p, error); // pretend to not be an aggregate operator so that projection folds it completely
 						if(*error)
 						{
 							for(cy_uint p = 0; p < reduced_param_count; p++)
@@ -1129,10 +1132,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 							// reference those inputs (e.g. "e.dept_id", "d.id") rather than the join's own output.
 							// the final check then validates it : no aggregates, and every variable accessible
 							// from one of the join's inputs (or the parent plan)
-							sql_expression* on_via_left = split_insert_expression_for_consumer_operator(jw->on_expr, join_op->left_input_operator, sqi, lqp_p, error);
+							sql_expression* on_via_left = split_insert_expression_for_consumer_operator(jw->on_expr, join_op->left_input_operator, 0, sqi, lqp_p, error);
 							if((*error))
 								return NULL;
-							join_op->join_expr = split_insert_expression_for_consumer_operator(on_via_left, join_op->right_input_operator, sqi, lqp_p, error);
+							join_op->join_expr = split_insert_expression_for_consumer_operator(on_via_left, join_op->right_input_operator, 0, sqi, lqp_p, error);
 							delete_clone_sql_expr(on_via_left);
 							if((*error))
 								return NULL;
@@ -1174,7 +1177,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 				// a WHERE condition is resolved against the selection's input; it must stay simple :
 				// the final check rejects any level-1 aggregate and any variable the input cannot produce
-				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, where_op->input_operator, sqi, lqp_p, error);
+				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, where_op->input_operator, 0, sqi, lqp_p, error);
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(where_op->selection_expr, where_op, sqi, error))
@@ -1215,7 +1218,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					// as a column of that projection and hands back a single variable referencing it. a key
 					// carrying an aggregate (or otherwise not producible as one column) comes back as a non
 					// variable and is rejected
-					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, sqi, lqp_p, error);
+					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, 0, sqi, lqp_p, error);
 					if(*error)
 						return NULL;
 					if(key_clone->type != SQL_VAR)
@@ -1284,7 +1287,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 				// resolve HAVING against the pipeline top; when an aggregation is present its aggregates get
 				// absorbed there, so the final check then requires only accessible variables and no stray aggregate
-				having_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.having_expr, lo_out_p, sqi, lqp_p, error);
+				having_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.having_expr, lo_out_p, 0, sqi, lqp_p, error);
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(having_op->selection_expr, having_op, sqi, error))
@@ -1327,7 +1330,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				for(cy_uint i = 0; i < np; i++)
 				{
 					const projection* pr = get_from_front_of_arraylist(projections, i);
-					clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, sqi, lqp_p, error);
+					clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, 0, sqi, lqp_p, error);
 					if(*error)
 					{
 						for(cy_uint j = 0; j < i; j++)
@@ -1378,7 +1381,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						for(cy_uint i = 0; i < np; i++)
 						{
 							const projection* pr = get_from_front_of_arraylist(projections, i);
-							clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, sqi, lqp_p, error);
+							clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, 0, sqi, lqp_p, error);
 							if(*error)
 							{
 								for(cy_uint j = 0; j < i; j++)
@@ -1491,7 +1494,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			// cheap path : the sort is a pass-through, so resolving the ordering expression against the sort
 			// mirrors any column its input already produces (an output column or alias) into the sort's own
 			// output and re-qualifies the result to it. if that yields a column, that is the sort key
-			sql_expression* key_clone = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op, sqi, lqp_p, error);
+			sql_expression* key_clone = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op, 0, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 			logical_attr_def* key_attr = (key_clone->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(sort_op->output_def, &(key_clone->value)) : NULL;
@@ -1508,7 +1511,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					return NULL;
 				}
 
-				sql_expression* materialized = split_insert_expression_for_consumer_operator(ob->ordering_expr, projection_latter, sqi, lqp_p, error);
+				sql_expression* materialized = split_insert_expression_for_consumer_operator(ob->ordering_expr, projection_latter, 0, sqi, lqp_p, error);
 				if(*error)
 					return NULL;
 				logical_attr_def* proj_key = (materialized->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(projection_latter->output_def, &(materialized->value)) : NULL;
