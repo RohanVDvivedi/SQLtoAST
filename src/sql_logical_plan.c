@@ -779,7 +779,7 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 
 // every return split_insert gets passed to here so that we can know if it is safe to put in where join-on, group by or any other clause
 // here lo_p is the operator that is going to accept this as expression inside of it
-static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql_expression* cloned_expr, logical_operator* lo_p)
+static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql_expression* cloned_expr, logical_operator* lo_p, int* error)
 {
 	arraylist found;
 	(*error) = find_all_aggregates_and_variables_from_expr(expr, sqi, &found);
@@ -796,6 +796,7 @@ static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql
 			 && lo_p->right_input_operator != NULL && !reference_variable_from_consumer_operator(lo_p->right_input_operator, &(node->value), &varible_unambiguous_name))
 			{
 				deinitialize_arraylist(&found);
+				(*error) = LOGICAL_PLAN_UNIDENTIFIED_INTERMEDIATE;
 				return 0;
 			}
 			deinit_dstring(&varible_unambiguous_name);
@@ -804,6 +805,7 @@ static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql
 		else
 		{
 			deinitialize_arraylist(&found);
+			(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
 			return 0;
 		}
 	}
