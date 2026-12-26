@@ -480,20 +480,197 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			if(*error)
 				return NULL;
 
-			// TODO
+			// replace every sub-expression that is one of this aggregation's group-by keys with a
+			// reference to the key column it produces : "<this output tuple>.<key attr>"
+			{
+				arraylist matching_sub_exprs;
+				arraylist matching_key_entries;
+				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.key_exprs), &matching_sub_exprs, &matching_key_entries);
 
-			// find maching key_exprs in the cloned_expr is replace then with new name as per lo_p->output_def "." attr name
+				dstring* matching_key_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_key_entries));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
+				{
+					const logical_attr_def* key_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_key_entries, i))->value;
+					init_empty_dstring(&matching_key_names[i], 0);
+					if(!snprintf_dstring(&matching_key_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(key_attr->name))))
+						exit(-1);
+				}
 
-			// then do the same with already existing aggregate_function_exprs, and put in new name
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_key_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
 
-			// next list out all 1 level deep aggregates and variables
-			// skip the variables and for each aggregate do split_insert_expression_for_consumer_operator(input_expr, lo_p, sqi, lqp_p, error);
-				// if this clone for each one of the attributes ends being just a variable
-				// then make a stand alone name and a aggregate expression
-				// uniquely insert it in the aggregate_function_expr
-				// and a attr_name must be inserted in the list, and a pointer to this expression in another arraylist for cloning
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
+					deinit_dstring(&matching_key_names[i]);
+				free(matching_key_names);
 
-			// do the final clone and return the cloned_expr
+				deinitialize_arraylist(&matching_sub_exprs);
+				deinitialize_arraylist(&matching_key_entries);
+			}
+
+			// replace every sub-expression already computed as an aggregate of this aggregation with a
+			// reference to the column it produces : "<this output tuple>.<aggregate attr>"
+			{
+				arraylist matching_sub_exprs;
+				arraylist matching_agg_entries;
+				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->agg_info.aggregate_function_exprs), &matching_sub_exprs, &matching_agg_entries);
+
+				dstring* matching_agg_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_agg_entries));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
+				{
+					const logical_attr_def* agg_attr = ((const sql_expression_hashed_entry*)get_from_front_of_arraylist(&matching_agg_entries, i))->value;
+					init_empty_dstring(&matching_agg_names[i], 0);
+					if(!snprintf_dstring(&matching_agg_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(agg_attr->name))))
+						exit(-1);
+				}
+
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_agg_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+
+				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
+					deinit_dstring(&matching_agg_names[i]);
+				free(matching_agg_names);
+
+				deinitialize_arraylist(&matching_sub_exprs);
+				deinitialize_arraylist(&matching_agg_entries);
+			}
+
+			// whatever is left at level 1 : add each new aggregate as a column of this aggregation
+			// (computed over the input operator's variables) and rewrite it to reference that column.
+			// bare variables remaining here are not group-by keys and cannot be produced by an
+			// aggregation, so they are left untouched to be caught as unresolved by the consumer
+			{
+				arraylist aggregates_and_variables;
+				(*error) = find_all_aggregates_and_variables_from_expr(cloned_expr, sqi, &aggregates_and_variables);
+				if(*error)
+				{
+					delete_clone_sql_expr(cloned_expr);
+					return NULL;
+				}
+
+				cy_uint found_count = get_element_count_arraylist(&aggregates_and_variables);
+
+				// the original aggregate nodes (pre-ordered) to rewrite, and their replacement names in lockstep
+				arraylist new_aggregate_sub_exprs;
+				initialize_arraylist(&new_aggregate_sub_exprs, found_count);
+				dstring* new_aggregate_names = malloc(sizeof(dstring) * found_count);
+				cy_uint new_aggregate_count = 0;
+
+				for(cy_uint i = 0; i < found_count; i++)
+				{
+					const sql_expression* found_expr = get_from_front_of_arraylist(&aggregates_and_variables, i);
+
+					// a surviving bare variable is not one of this aggregation's keys; leave it as is
+					if(found_expr->type == SQL_VAR)
+						continue;
+
+					// reduce the aggregate : split-insert each parameter against the input operator one by
+					// one, keeping the variable name each reduces to. a parameter that does not come back as
+					// a plain variable cannot be pushed below the aggregation, so the aggregate is skipped
+					arraylist reduced_param_sub_exprs;
+					initialize_arraylist(&reduced_param_sub_exprs, get_element_count_arraylist(&(found_expr->param_expr_list)));
+					dstring* reduced_param_names = malloc(sizeof(dstring) * get_element_count_arraylist(&(found_expr->param_expr_list)));
+					cy_uint reduced_param_count = 0;
+					int all_params_are_vars = 1;
+
+					for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)); a++)
+					{
+						const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
+						sql_expression* reduced_param = split_insert_expression_for_consumer_operator(param, lo_p->input_operator, sqi, lqp_p, error);
+						if(*error)
+						{
+							for(cy_uint p = 0; p < reduced_param_count; p++)
+								deinit_dstring(&reduced_param_names[p]);
+							free(reduced_param_names);
+							deinitialize_arraylist(&reduced_param_sub_exprs);
+							for(cy_uint j = 0; j < new_aggregate_count; j++)
+								deinit_dstring(&new_aggregate_names[j]);
+							free(new_aggregate_names);
+							deinitialize_arraylist(&new_aggregate_sub_exprs);
+							deinitialize_arraylist(&aggregates_and_variables);
+							delete_clone_sql_expr(cloned_expr);
+							return NULL;
+						}
+
+						if(reduced_param->type != SQL_VAR)
+						{
+							delete_clone_sql_expr(reduced_param);
+							all_params_are_vars = 0;
+							break;
+						}
+
+						// keep this parameter node and the variable name it reduced to, in lockstep
+						if(is_full_arraylist(&reduced_param_sub_exprs) && !expand_arraylist(&reduced_param_sub_exprs))
+							exit(-1);
+						push_back_to_arraylist(&reduced_param_sub_exprs, param);
+						init_copy_dstring(&reduced_param_names[reduced_param_count], &(reduced_param->value));
+						delete_clone_sql_expr(reduced_param);
+						reduced_param_count++;
+					}
+
+					// leave an irreducible aggregate node as is, and do not add it to the clone/rewrite list
+					if(!all_params_are_vars)
+					{
+						for(cy_uint p = 0; p < reduced_param_count; p++)
+							deinit_dstring(&reduced_param_names[p]);
+						free(reduced_param_names);
+						deinitialize_arraylist(&reduced_param_sub_exprs);
+						continue;
+					}
+
+					// clone this aggregate node with every parameter replaced by the variable it reduced to
+					sql_expression* standalone_aggregate = clone_sql_expr_from_pre_ordered_naming_list(found_expr, &reduced_param_sub_exprs, reduced_param_names);
+
+					for(cy_uint p = 0; p < reduced_param_count; p++)
+						deinit_dstring(&reduced_param_names[p]);
+					free(reduced_param_names);
+					deinitialize_arraylist(&reduced_param_sub_exprs);
+
+					// insert it as an aggregate of this node, reusing an identical one if present
+					sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(standalone_aggregate, 1, 1);
+					sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), key_entry);
+					const logical_attr_def* output_attr;
+					if(found_entry != NULL)
+					{
+						delete_sql_expression_hashed_entry(key_entry);
+						output_attr = found_entry->value;
+					}
+					else
+					{
+						insert_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), key_entry);
+						dstring minted;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+						logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &minted);
+						deinit_dstring(&minted);
+						new_attr->value = key_entry;
+						key_entry->value = new_attr;
+						output_attr = new_attr;
+					}
+
+					// record the original aggregate node and the name to reference its column by
+					if(is_full_arraylist(&new_aggregate_sub_exprs) && !expand_arraylist(&new_aggregate_sub_exprs))
+						exit(-1);
+					push_back_to_arraylist(&new_aggregate_sub_exprs, found_expr);
+					init_empty_dstring(&new_aggregate_names[new_aggregate_count], 0);
+					if(!snprintf_dstring(&new_aggregate_names[new_aggregate_count], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
+						exit(-1);
+					new_aggregate_count++;
+				}
+
+				// rewrite the new aggregates to reference this aggregation's own output columns
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &new_aggregate_sub_exprs, new_aggregate_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+
+				for(cy_uint i = 0; i < new_aggregate_count; i++)
+					deinit_dstring(&new_aggregate_names[i]);
+				free(new_aggregate_names);
+				deinitialize_arraylist(&new_aggregate_sub_exprs);
+				deinitialize_arraylist(&aggregates_and_variables);
+			}
+
+			return cloned_expr;
 		}
 	}
 
