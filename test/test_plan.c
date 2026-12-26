@@ -45,7 +45,7 @@ logical_tuple_def* fetch_table_schema_by_name(const dstring* table_name, void* s
 	{
 		logical_tuple_def* ltd_p = get_new_logical_tuple_def(table_name, 10);
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("id"));
-		ush_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("u"));
+		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("u"));
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("v"));
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("w"));
 		push_back_new_attr_in_logical_tuple_def(ltd_p, &get_dstring_pointing_to_literal_cstring("x"));
@@ -78,6 +78,7 @@ int fetch_function_types_by_name(const dstring* function_name, set_op_mod aggreg
 		return AGGREGATE_FUNCTION;
 	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("avg")))
 		return AGGREGATE_FUNCTION;
+	// ----------------------------------------
 	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("substring")))
 		return EXPRESSIONED_FUNCTION;
 	else if(case_compare_dstring(function_name, &get_dstring_pointing_to_literal_cstring("now")))
@@ -99,7 +100,7 @@ int main()
 	initialize_stream_for_fd(&ws, 1);
 
 	int error = 0;
-	sql* sqlast = parse_sql(&rs, &error1);
+	sql* sqlast = parse_sql(&rs, &error);
 
 	if(sqlast)
 	{
@@ -112,7 +113,7 @@ int main()
 			};
 
 			logical_plan_error error;
-			logical_query_plan* lqp_p = get_logical_query_plan_for_sql(sqlast, const schema_query_interface* sqi, &error);
+			logical_query_plan* lqp_p = get_logical_query_plan_for_sql(sqlast, &sqi, &error);
 
 			if(!error)
 			{
@@ -120,12 +121,14 @@ int main()
 
 				delete_logical_query_plan(lqp_p);
 			}
+			else
+				printf("plan_error = %d\n", error);
 		}
 
 		delete_sql(sqlast);
 	}
 	else
-		printf("error1 = %d\n", error1);
+		printf("parse_error = %d\n", error);
 
 	deinitialize_stream(&rs);
 	deinitialize_stream(&ws);
