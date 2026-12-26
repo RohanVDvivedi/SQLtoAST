@@ -1206,6 +1206,27 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			// aggregates are allowed and get appended to the aggregation when resolved against it
 			if(dql->select_query.having_expr != NULL)
 			{
+				// HAVING implies aggregation : if none sits in the pipeline yet (no GROUP BY), insert a
+				// pre-aggregation projection and a keyless aggregation first, so the having clause's aggregates
+				// have somewhere to be computed and any non-aggregated reference is correctly rejected
+				if(!has_aggregation)
+				{
+					dstring proj_earlier_name;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_earlier_name, "proj", lqp_p);
+					logical_operator* proj_earlier_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_earlier_name, 10), lp_p);
+					deinit_dstring(&proj_earlier_name);
+					proj_earlier_op->input_operator = lo_out_p;
+
+					dstring agg_name;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&agg_name, "aggr", lqp_p);
+					logical_operator* agg_op = get_new_logical_operator(AGGREGATION_LOGI_OP, get_new_logical_tuple_def(&agg_name, 10), lp_p);
+					deinit_dstring(&agg_name);
+					agg_op->input_operator = proj_earlier_op; // keyless : keys_count stays 0
+
+					lo_out_p = agg_op;
+					has_aggregation = 1;
+				}
+
 				dstring having_name;
 				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&having_name, "havi", lqp_p);
 				logical_operator* having_op = get_new_logical_operator(SELECTION_LOGI_OP, get_new_logical_tuple_def(&having_name, 10), lp_p);
