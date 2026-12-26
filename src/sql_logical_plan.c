@@ -1152,51 +1152,37 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				{
 					const sql_expression* key_expr = get_from_front_of_arraylist(&(dql->select_query.group_by), i);
 
-					// resolve the key against the pre-aggregation projection's parent; it must reduce to a
-					// single variable the parent produces (no aggregates, no compound expression)
-					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op->input_operator, sqi, lqp_p, error);
+					// resolve the key against the pre-aggregation projection itself : case 5 materializes it
+					// as a column of that projection and hands back a single variable referencing it. a key
+					// carrying an aggregate (or otherwise not producible as one column) comes back as a non
+					// variable and is rejected
+					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, sqi, lqp_p, error);
 					if(*error)
 						return NULL;
-					if(!has_no_1_level_aggregates_and_has_only_accessible_variables(key_clone, proj_earlier_op, sqi, error))
+					if(key_clone->type != SQL_VAR)
 					{
 						delete_clone_sql_expr(key_clone);
+						(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
 						return NULL;
 					}
 
-					// materialize it as a column of the pre-aggregation projection (reuse an identical one if present)
-					sql_expression_hashed_entry* proj_key_entry = get_new_sql_expression_hashed_entry(key_clone, 1, 1);
-					sql_expression_hashed_entry* existing = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(proj_earlier_op->projection_exprs), proj_key_entry);
-					logical_attr_def* proj_attr;
-					if(existing != NULL)
+					// the variable names the projection column holding this key; if it does not name one of
+					// that projection's columns (e.g. an ambiguous or unproducible key), reject it
+					logical_attr_def* proj_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_earlier_op->output_def, &(key_clone->value));
+					if(proj_attr == NULL)
 					{
-						delete_sql_expression_hashed_entry(proj_key_entry);
-						proj_attr = existing->value;
-					}
-					else
-					{
-						insert_in_hashmap(&(proj_earlier_op->projection_exprs), proj_key_entry);
-						dstring minted;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
-						proj_attr = push_back_new_attr_in_logical_tuple_def(proj_earlier_op->output_def, &minted);
-						deinit_dstring(&minted);
-						proj_key_entry->value = proj_attr;
-						proj_attr->value = proj_key_entry;
+						delete_clone_sql_expr(key_clone);
+						(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+						return NULL;
 					}
 
-					// mirror it as a key attribute of the aggregation output
+					// mirror it as a key attribute of the aggregation output, and keep that same projection
+					// output variable in key_exprs - it is exactly the form split_insert yields when a later
+					// clause's key reference is resolved against the aggregation, so the key equivalence matches
 					logical_attr_def* key_attr = push_back_new_attr_in_logical_tuple_def(agg_op->output_def, &(proj_attr->name));
 					agg_op->agg_info.keys_count++;
 
-					// the aggregation references its key by the column the pre-aggregation projection outputs,
-					// i.e. a variable "<proj tuple>.<key attr>". this is exactly the form split_insert yields
-					// when a later clause's key reference is resolved against that projection, so the key
-					// equivalence check in the aggregation case matches
-					dstring key_var_name;
-					init_empty_dstring(&key_var_name, 0);
-					if(!snprintf_dstring(&key_var_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_earlier_op->output_def->name)), printf_dstring_params(&(proj_attr->name))))
-						exit(-1);
-					sql_expression* key_var_expr = new_valued_sql_expr(SQL_VAR, key_var_name);
-					sql_expression_hashed_entry* key_ref = get_new_sql_expression_hashed_entry(key_var_expr, 1, 0);
+					sql_expression_hashed_entry* key_ref = get_new_sql_expression_hashed_entry(key_clone, 1, 1);
 					key_ref->value = key_attr;
 					key_attr->value = key_ref;
 					insert_in_hashmap(&(agg_op->agg_info.key_exprs), key_ref);
@@ -1338,10 +1324,28 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						return NULL;
 					}
 
+					// name the output column after the projected item : a plain column keeps its own name
+					// (so derived tables / outer queries can reference it by that name), anything else gets a
+					// fresh interim name. an explicit AS is applied later by the rename operator
 					dstring minted;
-					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
-					logical_attr_def* attr = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &minted);
-					deinit_dstring(&minted);
+					logical_attr_def* attr;
+					if(pr->projection_expr->type == SQL_VAR)
+					{
+						const char* vb = get_byte_array_dstring(&(pr->projection_expr->value));
+						cy_uint vn = get_char_count_dstring(&(pr->projection_expr->value));
+						cy_uint start = 0;
+						for(cy_uint k = 0; k < vn; k++)
+							if(vb[k] == '.')
+								start = k + 1;
+						dstring base_name = get_dstring_pointing_to((char*)(vb + start), vn - start);
+						attr = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &base_name);
+					}
+					else
+					{
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+						attr = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &minted);
+						deinit_dstring(&minted);
+					}
 					sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(clones[i], 1, 1);
 					ent->value = attr;
 					attr->value = ent;
