@@ -50,6 +50,23 @@ char const * const logical_operator_names[] = {
 	[LIMIT_LOGI_OP]       = "LIMIT",
 };
 
+// access operator->right_input_operator and it's operator->right_input_operator->output_def only if this call succeeds on operator->type
+static int is_right_input_def_accessible(logical_operator_type type)
+{
+	switch(type)
+	{
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		case SEMI_JOIN_LOGI_OP :
+		case ANTI_JOIN_LOGI_OP :
+			return 1;
+		default : // false even for UNION, DISTINCT and EXCEPT as her eonly the left_input_operator->output_def governs the output_def of these operators
+			return 0;
+	}
+}
+
 // delete function declarations to keep handy
 
 static void delete_logical_operator(logical_operator* lo_p);
@@ -197,15 +214,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 	if(lo_p->parent_plan->parent_operator->input_operator != NULL && reference_variable_from_consumer_operator(lo_p->parent_plan->parent_operator->input_operator, varible_name, varible_unambiguous_name))
 		return 1;
 
-	if((
-		lo_p->parent_plan->parent_operator->type == INNER_JOIN_LOGI_OP ||
-		lo_p->parent_plan->parent_operator->type == LEFT_JOIN_LOGI_OP  ||
-		lo_p->parent_plan->parent_operator->type == RIGHT_JOIN_LOGI_OP ||
-		lo_p->parent_plan->parent_operator->type == FULL_JOIN_LOGI_OP  ||
-		lo_p->parent_plan->parent_operator->type == SEMI_JOIN_LOGI_OP  ||
-		lo_p->parent_plan->parent_operator->type == ANTI_JOIN_LOGI_OP
-	) && lo_p->parent_plan->parent_operator->right_input_operator != NULL
-	&& reference_variable_from_consumer_operator(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name))
+	if(is_right_input_def_accessible(lo_p->parent_plan->parent_operator->type) && reference_variable_from_consumer_operator(lo_p->parent_plan->parent_operator->right_input_operator, varible_name, varible_unambiguous_name))
 		return 1;
 
 	return 0;
@@ -244,7 +253,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 		result = next;
 	}
 
-	if(po->right_input_operator != NULL)
+	if(is_right_input_def_accessible(po->type))
 	{
 		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->right_input_operator, sqi, lqp_p, error);
 		delete_clone_sql_expr(result);
@@ -1094,7 +1103,7 @@ static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql
 		// the variable must be produced by one of lo_p's inputs
 		dstring varible_unambiguous_name;
 		if(reference_variable_from_consumer_operator(lo_p->input_operator, &(node->value), &varible_unambiguous_name)
-		 || (lo_p->right_input_operator != NULL && reference_variable_from_consumer_operator(lo_p->right_input_operator, &(node->value), &varible_unambiguous_name)))
+		 || (is_right_input_def_accessible(lo_p->type) && reference_variable_from_consumer_operator(lo_p->right_input_operator, &(node->value), &varible_unambiguous_name)))
 		{
 			deinit_dstring(&varible_unambiguous_name);
 			continue;
