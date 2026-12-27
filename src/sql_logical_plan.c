@@ -1078,7 +1078,7 @@ static void fix_ordering_for_logical_plan(logical_plan* lp_p)
 		}
 		else
 		{
-			node* pred = lo_p->right_input_operator;
+			logical_operator* pred = lo_p->right_input_operator;
 			while(pred->left_input_operator != NULL && pred->left_input_operator != lo_p)
 				pred = pred->left_input_operator;
 			if(pred->left_input_operator == NULL)
@@ -1098,8 +1098,8 @@ static void fix_ordering_for_logical_plan(logical_plan* lp_p)
 	deinitialize_arraylist(&(lp_p->operators));
 	lp_p->operators = new_ordered_operators;
 
-	for(cy_uint i = 0; i < get_element_count_arraylist(lp_p->operators); i++)
-		((logical_operator*) get_from_front_of_arraylist(lp_p->operators, i))->plan_index = i;
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(lp_p->operators)); i++)
+		((logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), i))->plan_index = i;
 }
 
 static logical_operator_type logical_op_type_for_join(join_type jt)
