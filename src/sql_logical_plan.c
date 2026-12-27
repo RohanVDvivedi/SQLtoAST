@@ -2010,6 +2010,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 			{
 				delete_logical_query_plan(lqp_p);
 				lqp_p = NULL;
+				break;
 			}
 			fix_ordering_for_logical_plan(lqp_p->main_query);
 			break;
