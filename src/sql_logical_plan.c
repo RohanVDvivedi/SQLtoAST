@@ -93,7 +93,6 @@ static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_ca
 		if(is_full_arraylist(faavfec->found) && !expand_arraylist(faavfec->found))
 			exit(-1);
 		push_back_to_arraylist(faavfec->found, expr);
-
 		return SKIP_CHILD_ITERATION;
 	}
 	else
@@ -300,7 +299,11 @@ static void matching_keys_from_sql_expression_hashmap_skipping_aggregates(const 
 }
 
 // recursively goes for the deepest aggregation and replaces it's input params if they can be completely done with proj_lo_p's input_operator->output_def, note: proj_lo_p must be only a projection operator
-static sql_expression* recursive_projection_resolver(const sql_expression* input_expr, logical_operator* proj_lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+// fold_correlated : when set, a variable reachable only by correlation to a parent plan is materialized here
+// (used while resolving the argument of an aggregate that this scope computes, so a correlated operand must
+// become a pre-aggregation column); when clear, only variables local to proj_lo_p->input_operator are folded
+// and a correlated reference is left in place for the consumer to resolve by correlation
+static sql_expression* recursive_projection_resolver(const sql_expression* input_expr, logical_operator* proj_lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error, int fold_correlated)
 {
 	arraylist aggregates_and_variables;
 	(*error) = find_all_aggregates_and_variables_from_expr(input_expr, sqi, &aggregates_and_variables);
@@ -323,10 +326,20 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 			has_aggregate = 1;
 			break;
 		}
-		dstring referenced_name;
-		if(reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &referenced_name))
-			deinit_dstring(&referenced_name);
+		// a variable is foldable here if this projection's input produces it LOCALLY; a variable reachable only
+		// by correlation to a parent plan is foldable only when fold_correlated is set (we are inside an
+		// aggregate argument that this scope computes, so a correlated operand must be materialized here)
+		int var_foldable;
+		if(fold_correlated)
+		{
+			dstring probe_name;
+			var_foldable = reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &probe_name);
+			if(var_foldable)
+				deinit_dstring(&probe_name);
+		}
 		else
+			var_foldable = (get_attr_def_by_identifier_from_logical_tuple_def(proj_lo_p->input_operator->output_def, &(found_expr->value)) != NULL);
+		if(!var_foldable)
 		{
 			all_variables_referencable = 0;
 			break;
@@ -393,9 +406,25 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 
 		if(found_expr->type == SQL_VAR)
 		{
-			// a correlated variable (not produced by the input) is left for an outer scope
+			// fold a variable this projection's input produces LOCALLY; a parent-plan (correlated) reference is
+			// folded only when fold_correlated is set (inside an aggregate argument this scope computes),
+			// otherwise it is left in place to resolve by correlation at the consumer
 			dstring referenced_name;
-			if(!reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &referenced_name))
+			int var_foldable;
+			if(fold_correlated)
+				var_foldable = reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &referenced_name);
+			else
+			{
+				logical_attr_def* local_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_lo_p->input_operator->output_def, &(found_expr->value));
+				var_foldable = (local_attr != NULL);
+				if(var_foldable)
+				{
+					init_empty_dstring(&referenced_name, 0);
+					if(!snprintf_dstring(&referenced_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_lo_p->input_operator->output_def->name)), printf_dstring_params(&(local_attr->name))))
+						exit(-1);
+				}
+			}
+			if(!var_foldable)
 				continue;
 
 			// carry the input column forward as a column of this projection (reusing an identical one if present)
@@ -434,11 +463,42 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 		}
 		else
 		{
+			// decide whether a correlated operand inside this aggregate's argument may be materialized here: only
+			// when the aggregate has a direct argument column local to this scope (so the aggregate genuinely
+			// belongs here, with the correlated part passed in). a purely-correlated aggregate has no local column
+			// and its correlated operands are left for an outer scope, so it cannot be computed here
+			int agg_has_local_direct_column = 0;
+			for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)) && !agg_has_local_direct_column; a++)
+			{
+				const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
+				arraylist param_atoms;
+				(*error) = find_all_aggregates_and_variables_from_expr(param, sqi, &param_atoms);
+				if(*error)
+				{
+					for(cy_uint k = 0; k < get_element_count_arraylist(&rewrite_clones); k++)
+						delete_clone_sql_expr((sql_expression*) get_from_front_of_arraylist(&rewrite_clones, k));
+					deinitialize_arraylist(&rewrite_clones);
+					deinitialize_arraylist(&rewrite_nodes);
+					deinitialize_arraylist(&aggregates_and_variables);
+					return NULL;
+				}
+				for(cy_uint b = 0; b < get_element_count_arraylist(&param_atoms); b++)
+				{
+					const sql_expression* atom = get_from_front_of_arraylist(&param_atoms, b);
+					if(atom->type == SQL_VAR && get_attr_def_by_identifier_from_logical_tuple_def(proj_lo_p->input_operator->output_def, &(atom->value)) != NULL)
+					{
+						agg_has_local_direct_column = 1;
+						break;
+					}
+				}
+				deinitialize_arraylist(&param_atoms);
+			}
+
 			// an aggregate : resolve each of its parameters and push the resolved form in place of the parameter
 			for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)); a++)
 			{
 				const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
-				sql_expression* resolved_param = recursive_projection_resolver(param, proj_lo_p, sqi, lqp_p, error);
+				sql_expression* resolved_param = recursive_projection_resolver(param, proj_lo_p, sqi, lqp_p, error, agg_has_local_direct_column);
 				if(*error)
 				{
 					for(cy_uint k = 0; k < get_element_count_arraylist(&rewrite_clones); k++)
@@ -478,14 +538,65 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 // returned. otherwise the aggregate does not belong to this aggregation (e.g. an argument reached only by a
 // sub-query's correlation), so an unmodified clone is returned for an outer scope to resolve. no split_insert
 // is performed here : the parameters are expected to already be expressed over the input operator
-static sql_expression* recursive_aggregate_resolver(const sql_expression* input_expr, logical_operator* agg_lo_p, logical_query_plan* lqp_p)
+static sql_expression* recursive_aggregate_resolver(const sql_expression* input_expr, logical_operator* agg_lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p)
 {
-	// every parameter must already be a plain variable produced by the aggregation's input
+	// this aggregate is computable here as a whole only if every parameter is already a plain variable produced
+	// by the aggregation's input
+	int all_params_local = 1;
 	for(cy_uint a = 0; a < get_element_count_arraylist(&(input_expr->param_expr_list)); a++)
 	{
 		const sql_expression* param = get_from_front_of_arraylist(&(input_expr->param_expr_list), a);
 		if(param->type != SQL_VAR || get_attr_def_by_identifier_from_logical_tuple_def(agg_lo_p->input_operator->output_def, &(param->value)) == NULL)
-			return clone_sql_expr(input_expr, NULL, NULL); // not computable here : leave it for an outer scope
+		{
+			all_params_local = 0;
+			break;
+		}
+	}
+
+	// not computable here as a whole, but a NESTED aggregate inside a parameter may belong to this scope (e.g. a
+	// pure-outer aggregate reached from a correlated sub-query, nested inside an aggregate that belongs lower).
+	// lift every such nested aggregate here, and leave the outer aggregate (and its variables) for a lower scope
+	if(!all_params_local)
+	{
+		arraylist rewrite_nodes;
+		arraylist rewrite_clones;
+		initialize_arraylist(&rewrite_nodes, 0);
+		initialize_arraylist(&rewrite_clones, 0);
+
+		for(cy_uint a = 0; a < get_element_count_arraylist(&(input_expr->param_expr_list)); a++)
+		{
+			const sql_expression* param = get_from_front_of_arraylist(&(input_expr->param_expr_list), a);
+			arraylist param_atoms;
+			if(find_all_aggregates_and_variables_from_expr(param, sqi, &param_atoms)) // on error, fall back to an unmodified clone; the caller's final check surfaces it
+			{
+				for(cy_uint k = 0; k < get_element_count_arraylist(&rewrite_clones); k++)
+					delete_clone_sql_expr((sql_expression*) get_from_front_of_arraylist(&rewrite_clones, k));
+				deinitialize_arraylist(&rewrite_clones);
+				deinitialize_arraylist(&rewrite_nodes);
+				return clone_sql_expr(input_expr, NULL, NULL);
+			}
+			for(cy_uint b = 0; b < get_element_count_arraylist(&param_atoms); b++)
+			{
+				const sql_expression* atom = get_from_front_of_arraylist(&param_atoms, b);
+				if(atom->type == SQL_VAR)
+					continue; // a variable is left as-is for the outer scope
+				// a nested aggregate : resolve it against this scope (registers it here if it belongs here,
+				// otherwise this recursion itself leaves / lifts within it)
+				sql_expression* resolved_atom = recursive_aggregate_resolver(atom, agg_lo_p, sqi, lqp_p);
+				if(is_full_arraylist(&rewrite_nodes) && !expand_arraylist(&rewrite_nodes))
+					exit(-1);
+				push_back_to_arraylist(&rewrite_nodes, atom);
+				if(is_full_arraylist(&rewrite_clones) && !expand_arraylist(&rewrite_clones))
+					exit(-1);
+				push_back_to_arraylist(&rewrite_clones, resolved_atom);
+			}
+			deinitialize_arraylist(&param_atoms);
+		}
+
+		sql_expression* result = clone_sql_expr_from_pre_ordered_cloning_list(input_expr, &rewrite_nodes, &rewrite_clones);
+		deinitialize_arraylist(&rewrite_nodes);
+		deinitialize_arraylist(&rewrite_clones);
+		return result;
 	}
 
 	// add this aggregate as a column of the aggregation, reusing an identical one if present
@@ -656,7 +767,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			}
 
 			// finally, always resolve the (remaining) expression through this projection
-			sql_expression* resolved_expr = recursive_projection_resolver(cloned_expr, lo_p, sqi, lqp_p, error);
+			sql_expression* resolved_expr = recursive_projection_resolver(cloned_expr, lo_p, sqi, lqp_p, error, 0);
 			delete_clone_sql_expr(cloned_expr);
 			if(*error)
 				return NULL;
@@ -696,7 +807,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 					if(found_expr->type == SQL_VAR)
 						continue;
 
-					sql_expression* resolved_aggregate = recursive_aggregate_resolver(found_expr, lo_p, lqp_p);
+					sql_expression* resolved_aggregate = recursive_aggregate_resolver(found_expr, lo_p, sqi, lqp_p);
 
 					if(is_full_arraylist(&rewrite_nodes) && !expand_arraylist(&rewrite_nodes))
 						exit(-1);
