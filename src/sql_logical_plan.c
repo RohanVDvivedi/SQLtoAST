@@ -1032,6 +1032,8 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 	lo_p->parent_plan = parent_plan;
 	lo_p->plan_index = get_element_count_arraylist(&(parent_plan->operators));
 
+	lo_p->physical_execution_algorithm = 0;
+
 	// every operator belongs to its plan; keep it there so teardown frees it
 	if(is_full_arraylist(&(parent_plan->operators)) && !expand_arraylist(&(parent_plan->operators)))
 		exit(-1);
@@ -1156,7 +1158,7 @@ static void process_logical_planning_for_sub_queries_of_operator(logical_operato
 			exit(-1);
 		push_back_to_arraylist(&(lqp_p->sub_queries), lp_p);
 
-		process_logical_planning_for_dql(sub_query, sqi, error, lp_p, lqp_p);
+		lp_p->output_operator = process_logical_planning_for_dql(sub_query, sqi, error, lp_p, lqp_p);
 		if(*error)
 			return;
 	}
@@ -1893,7 +1895,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		lo_out_p = limit_op;
 	}
 
-	((sql_dql*) dql)->logical_plan = lp_p; // holder only; not cleared on failure
+	((sql_dql*)dql)->logical_plan = lp_p; // holder only; not cleared on failure
 	return lo_out_p;
 }
 
@@ -1937,7 +1939,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 
 			// then main query, use cte-s by name to reference output_def from it when needed
 			lqp_p->main_query = get_new_logical_plan(&get_dstring_pointing_to_literal_cstring(""), NULL);
-			process_logical_planning_for_dql(sql->dql_query, sqi, error, lqp_p->main_query, lqp_p);
+			lqp_p->main_query->output_operator = process_logical_planning_for_dql(sql->dql_query, sqi, error, lqp_p->main_query, lqp_p);
 			if((*error) != LOGICAL_PLAN_SUCCESS)
 			{
 				delete_logical_query_plan(lqp_p);

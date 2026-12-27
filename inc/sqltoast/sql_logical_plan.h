@@ -110,6 +110,8 @@ struct logical_operator
 	logical_plan* parent_plan; // logical plan, that this operator is part of
 
 	cy_uint plan_index; // index of this operator in parent_plan
+
+	int physical_execution_algorithm; // to be used by the physical planner to store whay physical plan sort/hash based to use
 };
 
 /*
@@ -125,6 +127,8 @@ struct logical_plan
 	logical_operator* parent_operator; // the parent operator whose sql_expression created a sub_query for this logical_plan, NULL for main_query and for CTE
 
 	arraylist operators; // logical_operators linked to each other
+
+	logical_operator* output_operator; // volcano model should pull from this operator to get output tuples
 
 	// -------
 
