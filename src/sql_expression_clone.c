@@ -393,3 +393,34 @@ sql_expression* clone_sql_expr_from_pre_ordered_naming_list(const sql_expression
 	pre_order_namer_context ponc = {.current_index = 0, pre_ordered_exprs = pre_ordered_exprs, .pre_ordered_names = pre_ordered_names};
 	return clone_sql_expr(expr, &ponc, pre_order_naming_clone);
 }
+
+typedef struct pre_order_cloner_context pre_order_cloner_context;
+struct pre_order_cloner_context
+{
+	cy_uint current_index;
+	const arraylist* pre_ordered_exprs;
+	const arraylist* pre_ordered_clones;
+};
+
+static sql_expression* pre_order_clone_placer(void* custom_clone_context, const sql_expression* expr)
+{
+	pre_order_cloner_context* pocc = custom_clone_context;
+
+	if(pocc->current_index >= get_element_count_arraylist(pocc->pre_ordered_exprs))
+		return NULL;
+
+	if(get_from_front_of_arraylist(pocc->pre_ordered_exprs, pocc->current_index) != expr)
+		return NULL;
+
+	sql_expression* clone_expr = (sql_expression*) get_from_front_of_arraylist(pocc->pre_ordered_clones, pocc->current_index);
+
+	pocc->current_index++;
+
+	return clone_expr;
+}
+
+sql_expression* clone_sql_expr_from_pre_ordered_cloning_list(const sql_expression* expr, const arraylist* pre_ordered_exprs, const arraylist* pre_ordered_clones)
+{
+	pre_order_cloner_context pocc = {.current_index = 0, pre_ordered_exprs = pre_ordered_exprs, .pre_ordered_clones = pre_ordered_clones};
+	return clone_sql_expr(expr, &pocc, pre_order_clone_placer);
+}

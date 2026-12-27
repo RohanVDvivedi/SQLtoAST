@@ -17,4 +17,6 @@ void delete_clone_sql_expr(sql_expression* expr);
 // pre_ordered_names is an barebones c-array of their new named variables to use them instead, and that too in the same order as pre_ordered_exprs
 sql_expression* clone_sql_expr_from_pre_ordered_naming_list(const sql_expression* expr, const arraylist* pre_ordered_exprs, const dstring* pre_ordered_names);
 
+sql_expression* clone_sql_expr_from_pre_ordered_cloning_list(const sql_expression* expr, const arraylist* pre_ordered_exprs, const arraylist* pre_ordered_clones);
+
 #endif
