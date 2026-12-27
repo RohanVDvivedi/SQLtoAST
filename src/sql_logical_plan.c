@@ -1682,6 +1682,12 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				rename_latter = rename_op; // remembered for ORDER BY key propagation
 			}
 
+			// simple distinct operator
+			if(dql->select_query.projection_mode == SQL_RESULT_SET_DISTINCT)
+			{
+
+			}
+
 			break;
 		}
 	}
