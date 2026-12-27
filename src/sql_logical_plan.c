@@ -1708,89 +1708,104 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		// the number of real output columns, before any sort-key materialization appends extra ones
 		cy_uint real_output_count = get_attrs_count_in_logical_tuple_def(lo_out_p->output_def);
 
-		// a materializing projection, inserted between the sort and its producer only if a key cannot resolve
-		// to a column the producer already exposes (a computed key over a set-op / DISTINCT boundary). built
-		// once, as an identity copy of the producer's columns, so its existing columns stay addressable
-		logical_operator* materializer = NULL;
+		// a materializing projection for sort keys, created lazily : set only when a key is not already a plain
+		// column (so a projection must sit right above the sort's producer to compute it). once it exists, every
+		// key is resolved through proj_op->input_operator and wired into proj_op (reusing an identical column),
+		// built exactly like a GROUP BY pre-aggregation projection. it identity-copies every column its input
+		// currently exposes (positions preserved) so earlier keys and the real output columns stay addressable
+		logical_operator* proj_op = NULL;
 
 		cy_uint nkeys = get_element_count_arraylist(&(dql->ordered_by));
-		cy_uint* key_positions = malloc(sizeof(cy_uint) * nkeys); // producer-column position of each key
+		cy_uint* key_positions = malloc(sizeof(cy_uint) * nkeys); // each key's column position in the sort's input
 		int*     key_desc      = malloc(sizeof(int) * nkeys);
 
 		for(cy_uint i = 0; i < nkeys; i++)
 		{
 			const order_by* ob = get_from_front_of_arraylist(&(dql->ordered_by), i);
 
-			// resolve the ordering expression against the producer (the sort's input), which materializes a
-			// computed key as a column there when it can (a projection or pass-through rename)
-			sql_expression* key = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op->input_operator, sqi, lqp_p, error);
+			// resolve against proj_op's input if a projection is already in place, else against the producer
+			sql_expression* key = split_insert_expression_for_consumer_operator(ob->ordering_expr, (proj_op != NULL) ? proj_op->input_operator : sort_op->input_operator, sqi, lqp_p, error);
 			if(*error)
 			{
 				free(key_positions);
 				free(key_desc);
 				return NULL;
 			}
-			logical_attr_def* key_attr = (key->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(sort_op->input_operator->output_def, &(key->value)) : NULL;
 
-			// a source boundary could not yield a column : insert a projection between the sort and its input,
-			// once, and resolve again. the projection computes the key from the columns the boundary exposes,
-			// so ordering by a computed expression of OUTPUT columns works while an unexposed original column
-			// of a DISTINCT / set-op is left to fail the check below
-			if(key_attr == NULL)
+			// the key must be computed before the sort. if it is not a plain column the producer makes, a
+			// projection is created right above the producer (as the sort's input) to compute it
+			if(proj_op == NULL && key->type != SQL_VAR)
 			{
-				delete_clone_sql_expr(key);
-				if(materializer == NULL)
+				dstring proj_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&proj_name, "proj", lqp_p);
+				proj_op = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&proj_name, 10), lp_p);
+				deinit_dstring(&proj_name);
+				proj_op->input_operator = sort_op->input_operator; // same operator the key was just resolved against
+				for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(proj_op->input_operator->output_def); k++)
 				{
-					dstring mat_name;
-					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&mat_name, "proj", lqp_p);
-					materializer = get_new_logical_operator(PROJECTION_LOGI_OP, get_new_logical_tuple_def(&mat_name, 10), lp_p);
-					deinit_dstring(&mat_name);
-					materializer->input_operator = sort_op->input_operator;
-					for(cy_uint k = 0; k < real_output_count; k++)
-					{
-						const logical_attr_def* src = get_attr_def_by_position_from_logical_tuple_def(materializer->input_operator->output_def, k);
-						dstring vname;
-						init_empty_dstring(&vname, 0);
-						if(!snprintf_dstring(&vname, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(materializer->input_operator->output_def->name)), printf_dstring_params(&(src->name))))
-							exit(-1);
-						sql_expression* v = new_valued_sql_expr(SQL_VAR, vname);
-						logical_attr_def* a = push_back_new_attr_in_logical_tuple_def(materializer->output_def, &(src->name));
-						sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(v, 1, 1);
-						ent->value = a;
-						a->value = ent;
-						insert_in_hashmap(&(materializer->projection_exprs), ent);
-					}
-					sort_op->input_operator = materializer;
+					const logical_attr_def* src = get_attr_def_by_position_from_logical_tuple_def(proj_op->input_operator->output_def, k);
+					dstring vname;
+					init_empty_dstring(&vname, 0);
+					if(!snprintf_dstring(&vname, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_op->input_operator->output_def->name)), printf_dstring_params(&(src->name))))
+						exit(-1);
+					sql_expression* v = new_valued_sql_expr(SQL_VAR, vname);
+					logical_attr_def* a = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &(src->name));
+					sql_expression_hashed_entry* ent = get_new_sql_expression_hashed_entry(v, 1, 1);
+					ent->value = a;
+					a->value = ent;
+					insert_in_hashmap(&(proj_op->projection_exprs), ent);
 				}
-				key = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op->input_operator, sqi, lqp_p, error);
-				if(*error)
+				sort_op->input_operator = proj_op;
+			}
+
+			logical_attr_def* key_col;
+			if(proj_op != NULL)
+			{
+				// the key must be computable by proj_op (no level-1 aggregate, only variables its input makes)
+				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(key, proj_op, sqi, error))
 				{
+					delete_clone_sql_expr(key);
+					if(!(*error))
+						(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
 					free(key_positions);
 					free(key_desc);
 					return NULL;
 				}
-				key_attr = (key->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(sort_op->input_operator->output_def, &(key->value)) : NULL;
+				// insert the key expression as a column of proj_op, reusing an identical one if present, and
+				// carry the (possibly new) column forward. ownership of key passes to the projection
+				sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(key, 1, 1);
+				sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(proj_op->projection_exprs), key_entry);
+				if(found_entry != NULL)
+				{
+					delete_sql_expression_hashed_entry(key_entry); // frees key too
+					key_col = found_entry->value;
+				}
+				else
+				{
+					insert_in_hashmap(&(proj_op->projection_exprs), key_entry);
+					dstring minted;
+					get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+					key_col = push_back_new_attr_in_logical_tuple_def(proj_op->output_def, &minted);
+					deinit_dstring(&minted);
+					key_entry->value = key_col;
+					key_col->value = key_entry;
+				}
+			}
+			else
+			{
+				// no projection needed : the key is a plain column the producer already makes
+				key_col = get_attr_def_by_identifier_from_logical_tuple_def(sort_op->input_operator->output_def, &(key->value));
+				delete_clone_sql_expr(key);
+				if(key_col == NULL)
+				{
+					(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
+					free(key_positions);
+					free(key_desc);
+					return NULL;
+				}
 			}
 
-			// every ordering expression must reduce to a single column the producer makes, with no aggregate
-			// and only accessible variables; otherwise the query cannot be ordered the way it asks
-			int ok = (key_attr != NULL) && has_no_1_level_aggregates_and_has_only_accessible_variables(key, sort_op, sqi, error);
-			delete_clone_sql_expr(key);
-			if(*error)
-			{
-				free(key_positions);
-				free(key_desc);
-				return NULL;
-			}
-			if(!ok)
-			{
-				(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
-				free(key_positions);
-				free(key_desc);
-				return NULL;
-			}
-
-			key_positions[i] = key_attr->position_index;
+			key_positions[i] = key_col->position_index;
 			key_desc[i] = (ob->dir == ORDER_BY_DESC);
 
 			plan_sub_queries_of_expression(ob->ordering_expr, sort_op, sqi, error, lqp_p);
