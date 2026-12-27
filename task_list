@@ -1,7 +1,6 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
- * add function to sort them based on created input order to be serialized on return
  * add support for CTEs
 
 TO BE PICKED TASKS
