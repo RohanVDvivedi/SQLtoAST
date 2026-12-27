@@ -1058,7 +1058,48 @@ logical_plan* get_new_logical_plan(const dstring* cte_name, logical_operator* pa
 	lp_p->parent_operator = parent_operator;
 	initialize_arraylist(&(lp_p->operators), 0);
 	initialize_bstnode(&(lp_p->embed_node_by_cte_name));
+	lp_p->output_operator = NULL;
 	return lp_p;
+}
+
+static void fix_ordering_for_logical_plan(logical_plan* lp_p)
+{
+	arraylist new_ordered_operators;
+	initialize_arraylist(&new_ordered_operators, get_element_count_arraylist(&(lp_p->operators)));
+
+	logical_operator* lo_p = lp_p->output_operator;
+
+	while(lo_p != NULL)
+	{
+		if(lo_p->right_input_operator == NULL)
+		{
+			push_front_to_arraylist(&new_ordered_operators, lo_p);
+			lo_p = lo_p->left_input_operator;
+		}
+		else
+		{
+			node* pred = lo_p->right_input_operator;
+			while(pred->left_input_operator != NULL && pred->left_input_operator != lo_p)
+				pred = pred->left_input_operator;
+			if(pred->left_input_operator == NULL)
+			{
+				push_front_to_arraylist(&new_ordered_operators, lo_p);
+				pred->left_input_operator = lo_p;
+				lo_p = lo_p->right_input_operator;
+			}
+			else
+			{
+				pred->left_input_operator = NULL;
+				lo_p = lo_p->left_input_operator;
+			}
+		}
+	}
+
+	deinitialize_arraylist(&(lp_p->operators));
+	lp_p->operators = new_ordered_operators;
+
+	for(cy_uint i = 0; i < get_element_count_arraylist(lp_p->operators); i++)
+		((logical_operator*) get_from_front_of_arraylist(lp_p->operators, i))->plan_index = i;
 }
 
 static logical_operator_type logical_op_type_for_join(join_type jt)
@@ -1170,6 +1211,7 @@ static void process_logical_planning_for_sub_queries_of_operator(logical_operato
 		lp_p->output_operator = process_logical_planning_for_dql(sub_query, sqi, error, lp_p, lqp_p);
 		if(*error)
 			return;
+		fix_ordering_for_logical_plan(lp_p);
 	}
 }
 
@@ -1969,6 +2011,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 				delete_logical_query_plan(lqp_p);
 				lqp_p = NULL;
 			}
+			fix_ordering_for_logical_plan(lqp_p->main_query);
 			break;
 		}
 		default :
