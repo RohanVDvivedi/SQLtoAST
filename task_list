@@ -1,10 +1,7 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
- * add output operator pointer for every query plan
- * add integer to determine physical operator type to use in logical operator
  * add function to sort them based on created input order to be serialized on return
- * distinct operator
  * add support for CTEs
 
 TO BE PICKED TASKS
