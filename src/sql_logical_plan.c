@@ -73,8 +73,7 @@ static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_ca
 	if(expr->type == SQL_FUNCTION_CALL)
 	{
 		int func_type = faavfec->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, faavfec->sqi->schema_context);
-
-				if(func_type == 0)
+		if(func_type == 0)
 		{
 			(*(faavfec->error)) = LOGICAL_PLAN_UNIDENTIFIED_FUNCTION;
 			return EXIT_ITERATION;
@@ -222,7 +221,7 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 */
 
 // NULL return means error
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error);
 
 static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
@@ -239,7 +238,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 
 	if(po->input_operator != NULL)
 	{
-		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->input_operator, 0, sqi, lqp_p, error);
+		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->input_operator, sqi, lqp_p, error);
 		delete_clone_sql_expr(result);
 		if(*error)
 			return NULL;
@@ -248,7 +247,7 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 
 	if(po->right_input_operator != NULL)
 	{
-		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->right_input_operator, 0, sqi, lqp_p, error);
+		sql_expression* next = split_insert_expression_for_consumer_operator(result, po->right_input_operator, sqi, lqp_p, error);
 		delete_clone_sql_expr(result);
 		if(*error)
 			return NULL;
@@ -256,6 +255,48 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 	}
 
 	return result;
+}
+
+// like matching_keys_from_sql_expression_hashmap, but never looks inside an aggregate function call : a
+// sub-expression sitting behind an aggregate is left for the aggregation to resolve, not reduced here
+struct expr_matcher_skipping_aggregates_context
+{
+	const schema_query_interface* sqi;
+	const hashmap* expr_map;
+	arraylist* matching_sub_expr;
+	arraylist* matching_expr_map_entries;
+};
+static traversal_status expr_matcher_skipping_aggregates_pre_order_callback(const sql_expression* expr, void* context)
+{
+	struct expr_matcher_skipping_aggregates_context* ctx = context;
+
+	// never descend into an aggregate call : its argument is the aggregation's to resolve
+	if(expr->type == SQL_FUNCTION_CALL &&
+		ctx->sqi->fetch_function_types_by_name(&(expr->func_name), expr->aggregate_mode, ctx->sqi->schema_context) == AGGREGATE_FUNCTION)
+		return SKIP_CHILD_ITERATION;
+
+	sql_expression_hashed_entry expr_ent;
+	initialize_sql_expression_hashed_entry(&expr_ent, (sql_expression*)expr, 0, 0);
+	const sql_expression_hashed_entry* matched_entry = find_equals_in_hashmap(ctx->expr_map, &expr_ent);
+	if(matched_entry != NULL)
+	{
+		if(is_full_arraylist(ctx->matching_sub_expr) && !expand_arraylist(ctx->matching_sub_expr))
+			exit(-1);
+		push_back_to_arraylist(ctx->matching_sub_expr, expr);
+		if(is_full_arraylist(ctx->matching_expr_map_entries) && !expand_arraylist(ctx->matching_expr_map_entries))
+			exit(-1);
+		push_back_to_arraylist(ctx->matching_expr_map_entries, matched_entry);
+	}
+	deinitialize_sql_expression_hashed_entry(&expr_ent);
+
+	return (matched_entry != NULL) ? SKIP_CHILD_ITERATION : CONTINUE_ITERATION;
+}
+static void matching_keys_from_sql_expression_hashmap_skipping_aggregates(const sql_expression* expr, const schema_query_interface* sqi, const hashmap* expr_map, arraylist* matching_sub_expr, arraylist* matching_expr_map_entries)
+{
+	initialize_arraylist(matching_sub_expr, 0);
+	initialize_arraylist(matching_expr_map_entries, 0);
+	struct expr_matcher_skipping_aggregates_context ctx = { .sqi = sqi, .expr_map = expr_map, .matching_sub_expr = matching_sub_expr, .matching_expr_map_entries = matching_expr_map_entries };
+	iterate_over_sql_expr(expr, expr_matcher_skipping_aggregates_pre_order_callback, NULL, &ctx);
 }
 
 // recursively goes for the deepest aggregation and replaces it's input params if they can be completely done with proj_lo_p's input_operator->output_def, note: proj_lo_p must be only a projection operator
@@ -292,7 +333,7 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 		}
 	}
 
-	if(!has_aggregate && all_variables_referencable)
+	if(found_count > 0 && !has_aggregate && all_variables_referencable)
 	{
 		deinitialize_arraylist(&aggregates_and_variables);
 
@@ -430,7 +471,52 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 	return result;
 }
 
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+// resolves a single aggregate for this aggregation. input_expr is ALWAYS an aggregate function call. if every
+// one of its parameters is a plain variable that the aggregation's input already produces (present in
+// agg_lo_p->input_operator->output_def), then this aggregate is computable here : it is added as a column of
+// this aggregation (reusing an identical one if present) and a reference "<agg output tuple>.<attr>" to it is
+// returned. otherwise the aggregate does not belong to this aggregation (e.g. an argument reached only by a
+// sub-query's correlation), so an unmodified clone is returned for an outer scope to resolve. no split_insert
+// is performed here : the parameters are expected to already be expressed over the input operator
+static sql_expression* recursive_aggregate_resolver(const sql_expression* input_expr, logical_operator* agg_lo_p, logical_query_plan* lqp_p)
+{
+	// every parameter must already be a plain variable produced by the aggregation's input
+	for(cy_uint a = 0; a < get_element_count_arraylist(&(input_expr->param_expr_list)); a++)
+	{
+		const sql_expression* param = get_from_front_of_arraylist(&(input_expr->param_expr_list), a);
+		if(param->type != SQL_VAR || get_attr_def_by_identifier_from_logical_tuple_def(agg_lo_p->input_operator->output_def, &(param->value)) == NULL)
+			return clone_sql_expr(input_expr, NULL, NULL); // not computable here : leave it for an outer scope
+	}
+
+	// add this aggregate as a column of the aggregation, reusing an identical one if present
+	sql_expression* new_aggregate = clone_sql_expr(input_expr, NULL, NULL);
+	sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(new_aggregate, 1, 1);
+	sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(agg_lo_p->agg_info.aggregate_function_exprs), key_entry);
+	const logical_attr_def* output_attr;
+	if(found_entry != NULL)
+	{
+		delete_sql_expression_hashed_entry(key_entry);
+		output_attr = found_entry->value;
+	}
+	else
+	{
+		insert_in_hashmap(&(agg_lo_p->agg_info.aggregate_function_exprs), key_entry);
+		dstring minted;
+		get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+		logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(agg_lo_p->output_def, &minted);
+		deinit_dstring(&minted);
+		new_attr->value = key_entry;
+		key_entry->value = new_attr;
+		output_attr = new_attr;
+	}
+
+	dstring reference_name;
+	init_empty_dstring(&reference_name, 0);
+	if(!snprintf_dstring(&reference_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(agg_lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
+		exit(-1);
+	return new_valued_sql_expr(SQL_VAR, reference_name);
+}
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
@@ -442,7 +528,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case SORT_LOGI_OP :
 		{
 			// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
-			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 0, sqi, lqp_p, error);
+			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
@@ -537,17 +623,16 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 5
 		case PROJECTION_LOGI_OP :
 		{
-			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 0, sqi, lqp_p, error);
+			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
-			// when the consumer is not an aggregation, first rewrite any sub-expression this projection already
-			// computes to a reference to that existing column
-			if(is_consumer_aggregate_operator == 0)
+			// reduce the expression to columns this projection already computes, but only for sub-expressions
+			// that are not behind an aggregate call (an aggregate's own argument is the aggregation's to resolve)
 			{
 				arraylist matching_sub_exprs;
 				arraylist matching_expr_map_entries;
-				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->projection_exprs), &matching_sub_exprs, &matching_expr_map_entries);
+				matching_keys_from_sql_expression_hashmap_skipping_aggregates(cloned_expr, sqi, &(lo_p->projection_exprs), &matching_sub_exprs, &matching_expr_map_entries);
 
 				dstring* matching_expr_map_entry_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_expr_map_entries));
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_expr_map_entries); i++)
@@ -582,14 +667,13 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 6
 		case AGGREGATION_LOGI_OP :
 		{
-			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, 1, sqi, lqp_p, error);
+			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 
-			// whatever is left at level 1 : add each new aggregate as a column of this aggregation
-			// (computed over the input operator's variables) and rewrite it to reference that column.
-			// bare variables remaining here are not group-by keys and cannot be produced by an
-			// aggregation, so they are left untouched to be caught as unresolved by the consumer
+			// (1) resolve every level-1 aggregate : the aggregate resolver adds it as a column of this
+			// aggregation and rewrites it, or leaves it for an outer scope. a bare variable left at level 1 is
+			// not a group-by key and is left untouched to be caught as unresolved by the consumer
 			{
 				arraylist aggregates_and_variables;
 				(*error) = find_all_aggregates_and_variables_from_expr(cloned_expr, sqi, &aggregates_and_variables);
@@ -601,143 +685,38 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 
 				cy_uint found_count = get_element_count_arraylist(&aggregates_and_variables);
 
-				// the original aggregate nodes (pre-ordered) to rewrite, and their replacement names in lockstep
-				arraylist new_aggregate_sub_exprs;
-				initialize_arraylist(&new_aggregate_sub_exprs, found_count);
-				dstring* new_aggregate_names = malloc(sizeof(dstring) * found_count);
-				cy_uint new_aggregate_count = 0;
+				arraylist rewrite_nodes;
+				arraylist rewrite_clones;
+				initialize_arraylist(&rewrite_nodes, found_count);
+				initialize_arraylist(&rewrite_clones, found_count);
 
 				for(cy_uint i = 0; i < found_count; i++)
 				{
 					const sql_expression* found_expr = get_from_front_of_arraylist(&aggregates_and_variables, i);
-
-					// a surviving bare variable is not one of this aggregation's keys; leave it as is
 					if(found_expr->type == SQL_VAR)
 						continue;
 
-					// reduce the aggregate : split-insert each parameter against the input operator one by
-					// one, keeping the variable name each reduces to. a parameter that does not come back as
-					// a plain variable cannot be pushed below the aggregation, so the aggregate is skipped
-					arraylist reduced_param_sub_exprs;
-					initialize_arraylist(&reduced_param_sub_exprs, get_element_count_arraylist(&(found_expr->param_expr_list)));
-					dstring* reduced_param_names = malloc(sizeof(dstring) * get_element_count_arraylist(&(found_expr->param_expr_list)));
-					cy_uint reduced_param_count = 0;
-					int all_params_are_vars = 1;
+					sql_expression* resolved_aggregate = recursive_aggregate_resolver(found_expr, lo_p, lqp_p);
 
-					for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)); a++)
-					{
-						const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
-						sql_expression* reduced_param = split_insert_expression_for_consumer_operator(param, lo_p->input_operator, 0, sqi, lqp_p, error); // pretend to not be an aggregate operator so that projection folds it completely
-						if(*error)
-						{
-							for(cy_uint p = 0; p < reduced_param_count; p++)
-								deinit_dstring(&reduced_param_names[p]);
-							free(reduced_param_names);
-							deinitialize_arraylist(&reduced_param_sub_exprs);
-							for(cy_uint j = 0; j < new_aggregate_count; j++)
-								deinit_dstring(&new_aggregate_names[j]);
-							free(new_aggregate_names);
-							deinitialize_arraylist(&new_aggregate_sub_exprs);
-							deinitialize_arraylist(&aggregates_and_variables);
-							delete_clone_sql_expr(cloned_expr);
-							return NULL;
-						}
-
-						// the parameter must reduce to a plain variable that this aggregation can actually feed to
-						// the aggregate : either one produced by its own input, or one of its own group-key
-						// columns (an aggregate over a group key, e.g. max(x) ... group by x, is legitimate). a
-						// variable that is neither (e.g. a column of a table reached only through a sub-query's
-						// correlation, like count(b.id) arriving at an aggregation over a) does not belong to this
-						// aggregation, so the aggregate is skipped and left in its original form for the right scope
-						int param_accessible = 0;
-						if(reduced_param->type == SQL_VAR)
-						{
-							dstring reduced_param_accessible_name;
-							if(reference_variable_from_consumer_operator(lo_p->input_operator, &(reduced_param->value), &reduced_param_accessible_name))
-							{
-								deinit_dstring(&reduced_param_accessible_name);
-								param_accessible = 1;
-							}
-						}
-						if(!param_accessible)
-						{
-							delete_clone_sql_expr(reduced_param);
-							all_params_are_vars = 0;
-							break;
-						}
-
-						// keep this parameter node and the variable name it reduced to, in lockstep
-						if(is_full_arraylist(&reduced_param_sub_exprs) && !expand_arraylist(&reduced_param_sub_exprs))
-							exit(-1);
-						push_back_to_arraylist(&reduced_param_sub_exprs, param);
-						init_copy_dstring(&reduced_param_names[reduced_param_count], &(reduced_param->value));
-						delete_clone_sql_expr(reduced_param);
-						reduced_param_count++;
-					}
-
-					// leave an irreducible aggregate node as is, and do not add it to the clone/rewrite list
-					if(!all_params_are_vars)
-					{
-						for(cy_uint p = 0; p < reduced_param_count; p++)
-							deinit_dstring(&reduced_param_names[p]);
-						free(reduced_param_names);
-						deinitialize_arraylist(&reduced_param_sub_exprs);
-						continue;
-					}
-
-					// clone this aggregate node with every parameter replaced by the variable it reduced to
-					sql_expression* standalone_aggregate = clone_sql_expr_from_pre_ordered_naming_list(found_expr, &reduced_param_sub_exprs, reduced_param_names);
-
-					for(cy_uint p = 0; p < reduced_param_count; p++)
-						deinit_dstring(&reduced_param_names[p]);
-					free(reduced_param_names);
-					deinitialize_arraylist(&reduced_param_sub_exprs);
-
-					// insert it as an aggregate of this node, reusing an identical one if present
-					sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(standalone_aggregate, 1, 1);
-					sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), key_entry);
-					const logical_attr_def* output_attr;
-					if(found_entry != NULL)
-					{
-						delete_sql_expression_hashed_entry(key_entry);
-						output_attr = found_entry->value;
-					}
-					else
-					{
-						insert_in_hashmap(&(lo_p->agg_info.aggregate_function_exprs), key_entry);
-						dstring minted;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
-						logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &minted);
-						deinit_dstring(&minted);
-						new_attr->value = key_entry;
-						key_entry->value = new_attr;
-						output_attr = new_attr;
-					}
-
-					// record the original aggregate node and the name to reference its column by
-					if(is_full_arraylist(&new_aggregate_sub_exprs) && !expand_arraylist(&new_aggregate_sub_exprs))
+					if(is_full_arraylist(&rewrite_nodes) && !expand_arraylist(&rewrite_nodes))
 						exit(-1);
-					push_back_to_arraylist(&new_aggregate_sub_exprs, found_expr);
-					init_empty_dstring(&new_aggregate_names[new_aggregate_count], 0);
-					if(!snprintf_dstring(&new_aggregate_names[new_aggregate_count], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
+					push_back_to_arraylist(&rewrite_nodes, found_expr);
+					if(is_full_arraylist(&rewrite_clones) && !expand_arraylist(&rewrite_clones))
 						exit(-1);
-					new_aggregate_count++;
+					push_back_to_arraylist(&rewrite_clones, resolved_aggregate);
 				}
 
-				// rewrite the new aggregates to reference this aggregation's own output columns
-				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &new_aggregate_sub_exprs, new_aggregate_names);
+				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_cloning_list(cloned_expr, &rewrite_nodes, &rewrite_clones);
 				delete_clone_sql_expr(cloned_expr);
 				cloned_expr = cloned_expr1;
 
-				for(cy_uint i = 0; i < new_aggregate_count; i++)
-					deinit_dstring(&new_aggregate_names[i]);
-				free(new_aggregate_names);
-				deinitialize_arraylist(&new_aggregate_sub_exprs);
+				deinitialize_arraylist(&rewrite_nodes);
+				deinitialize_arraylist(&rewrite_clones);
 				deinitialize_arraylist(&aggregates_and_variables);
 			}
 
-			// replace every sub-expression that is one of this aggregation's group-by keys with a
-			// reference to the key column it produces : "<this output tuple>.<key attr>"
+			// (2) replace every group-by key reference with a reference to the key column this aggregation
+			// produces : "<this output tuple>.<key attr>" (done before resolving aggregates)
 			{
 				arraylist matching_sub_exprs;
 				arraylist matching_key_entries;
@@ -759,13 +738,12 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_key_entries); i++)
 					deinit_dstring(&matching_key_names[i]);
 				free(matching_key_names);
-
 				deinitialize_arraylist(&matching_sub_exprs);
 				deinitialize_arraylist(&matching_key_entries);
 			}
 
-			// replace every sub-expression already computed as an aggregate of this aggregation with a
-			// reference to the column it produces : "<this output tuple>.<aggregate attr>"
+			// (3) replace every sub-expression already computed as an aggregate of this aggregation (e.g. added
+			// while resolving an earlier output expression) with a reference to the column it produces
 			{
 				arraylist matching_sub_exprs;
 				arraylist matching_agg_entries;
@@ -787,7 +765,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_agg_entries); i++)
 					deinit_dstring(&matching_agg_names[i]);
 				free(matching_agg_names);
-
 				deinitialize_arraylist(&matching_sub_exprs);
 				deinitialize_arraylist(&matching_agg_entries);
 			}
@@ -1178,10 +1155,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 							// reference those inputs (e.g. "e.dept_id", "d.id") rather than the join's own output.
 							// the final check then validates it : no aggregates, and every variable accessible
 							// from one of the join's inputs (or the parent plan)
-							sql_expression* on_via_left = split_insert_expression_for_consumer_operator(jw->on_expr, join_op->left_input_operator, 0, sqi, lqp_p, error);
+							sql_expression* on_via_left = split_insert_expression_for_consumer_operator(jw->on_expr, join_op->left_input_operator, sqi, lqp_p, error);
 							if((*error))
 								return NULL;
-							join_op->join_expr = split_insert_expression_for_consumer_operator(on_via_left, join_op->right_input_operator, 0, sqi, lqp_p, error);
+							join_op->join_expr = split_insert_expression_for_consumer_operator(on_via_left, join_op->right_input_operator, sqi, lqp_p, error);
 							delete_clone_sql_expr(on_via_left);
 							if((*error))
 								return NULL;
@@ -1223,7 +1200,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 				// a WHERE condition is resolved against the selection's input; it must stay simple :
 				// the final check rejects any level-1 aggregate and any variable the input cannot produce
-				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, where_op->input_operator, 0, sqi, lqp_p, error);
+				where_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.where_expr, where_op->input_operator, sqi, lqp_p, error);
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(where_op->selection_expr, where_op, sqi, error))
@@ -1264,7 +1241,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					// as a column of that projection and hands back a single variable referencing it. a key
 					// carrying an aggregate (or otherwise not producible as one column) comes back as a non
 					// variable and is rejected
-					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, 0, sqi, lqp_p, error);
+					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, sqi, lqp_p, error);
 					if(*error)
 						return NULL;
 					if(key_clone->type != SQL_VAR)
@@ -1333,7 +1310,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 
 				// resolve HAVING against the pipeline top; when an aggregation is present its aggregates get
 				// absorbed there, so the final check then requires only accessible variables and no stray aggregate
-				having_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.having_expr, lo_out_p, 0, sqi, lqp_p, error);
+				having_op->selection_expr = split_insert_expression_for_consumer_operator(dql->select_query.having_expr, lo_out_p, sqi, lqp_p, error);
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(having_op->selection_expr, having_op, sqi, error))
@@ -1376,7 +1353,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				for(cy_uint i = 0; i < np; i++)
 				{
 					const projection* pr = get_from_front_of_arraylist(projections, i);
-					clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, 0, sqi, lqp_p, error);
+					clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, sqi, lqp_p, error);
 					if(*error)
 					{
 						for(cy_uint j = 0; j < i; j++)
@@ -1427,7 +1404,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 						for(cy_uint i = 0; i < np; i++)
 						{
 							const projection* pr = get_from_front_of_arraylist(projections, i);
-							clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, 0, sqi, lqp_p, error);
+							clones[i] = split_insert_expression_for_consumer_operator(pr->projection_expr, proj_op->input_operator, sqi, lqp_p, error);
 							if(*error)
 							{
 								for(cy_uint j = 0; j < i; j++)
@@ -1540,7 +1517,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			// cheap path : the sort is a pass-through, so resolving the ordering expression against the sort
 			// mirrors any column its input already produces (an output column or alias) into the sort's own
 			// output and re-qualifies the result to it. if that yields a column, that is the sort key
-			sql_expression* key_clone = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op, 0, sqi, lqp_p, error);
+			sql_expression* key_clone = split_insert_expression_for_consumer_operator(ob->ordering_expr, sort_op, sqi, lqp_p, error);
 			if(*error)
 				return NULL;
 			logical_attr_def* key_attr = (key_clone->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(sort_op->output_def, &(key_clone->value)) : NULL;
@@ -1557,7 +1534,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					return NULL;
 				}
 
-				sql_expression* materialized = split_insert_expression_for_consumer_operator(ob->ordering_expr, projection_latter, 0, sqi, lqp_p, error);
+				sql_expression* materialized = split_insert_expression_for_consumer_operator(ob->ordering_expr, projection_latter, sqi, lqp_p, error);
 				if(*error)
 					return NULL;
 				logical_attr_def* proj_key = (materialized->type == SQL_VAR) ? get_attr_def_by_identifier_from_logical_tuple_def(projection_latter->output_def, &(materialized->value)) : NULL;
