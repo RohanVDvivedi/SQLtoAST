@@ -258,6 +258,30 @@ static sql_expression* split_insert_expression_via_parent_plan(const sql_express
 	return result;
 }
 
+// recursively goes for the deepest aggregation and replaces it's input params if they can be completely done with proj_lo_p's input_operator->output_def, note: proj_lo_p must be only a projection operator
+static sql_expression* recursive_projection_resolver(const sql_expression* input_expr, logical_operator* proj_lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
+{
+	arraylist aggregates_and_variables;
+	(*error) = find_all_aggregates_and_variables_from_expr(input_expr, sqi, &aggregates_and_variables);
+	if(*error)
+		return NULL;
+
+	// TODO
+
+	// PAHSE 1
+	// if there are no aggregates in aggregates_and_variables, and all the variables are referencable by the proj_lo_p->input_operator
+		// make it into a cloned_expr, give it a name and insert in proj_lo_p, and return that
+
+	// PHASE 2
+	// again loop over aggregates_and_variables
+		// if variable
+			// if it is referencable by proj_lo_p->input_operator add a SQL_VAR expression carry forwarding it, put this in loop for replacement
+			// else skip it
+		// if aggregate recursively call this same function on it, store the return value for replacement in list
+
+	// return final cloned expression
+}
+
 static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
