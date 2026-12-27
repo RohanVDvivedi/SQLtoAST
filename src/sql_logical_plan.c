@@ -270,7 +270,7 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 
 	// PAHSE 1
 	// if there are no aggregates in aggregates_and_variables, and all the variables are referencable by the proj_lo_p->input_operator
-		// make it into a cloned_expr, give it a name and insert in proj_lo_p, and return that
+		// make it into a cloned_expr, give it a name and insert in proj_lo_p, and return that, make sure it has no duplicates
 
 	// PHASE 2
 	// again loop over aggregates_and_variables
