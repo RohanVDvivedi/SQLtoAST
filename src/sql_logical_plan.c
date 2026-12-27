@@ -266,20 +266,168 @@ static sql_expression* recursive_projection_resolver(const sql_expression* input
 	if(*error)
 		return NULL;
 
-	// TODO
+	cy_uint found_count = get_element_count_arraylist(&aggregates_and_variables);
 
-	// PAHSE 1
-	// if there are no aggregates in aggregates_and_variables, and all the variables are referencable by the proj_lo_p->input_operator
-		// make it into a cloned_expr, give it a name and insert in proj_lo_p, and return that, make sure it has no duplicates
+	// PHASE 1
+	// no aggregates, and every variable is produced by proj_lo_p->input_operator : the projection can compute
+	// the whole expression on its own, so materialize it as a single (de-duplicated) column of proj_lo_p and
+	// hand back a reference "<proj output tuple>.<attr>" to that column
+	int has_aggregate = 0;
+	int all_variables_referencable = 1;
+	for(cy_uint i = 0; i < found_count; i++)
+	{
+		const sql_expression* found_expr = get_from_front_of_arraylist(&aggregates_and_variables, i);
+		if(found_expr->type != SQL_VAR)
+		{
+			has_aggregate = 1;
+			break;
+		}
+		dstring referenced_name;
+		if(reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &referenced_name))
+			deinit_dstring(&referenced_name);
+		else
+		{
+			all_variables_referencable = 0;
+			break;
+		}
+	}
+
+	if(!has_aggregate && all_variables_referencable)
+	{
+		deinitialize_arraylist(&aggregates_and_variables);
+
+		sql_expression* materialized_expr = clone_sql_expr(input_expr, NULL, NULL);
+		sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(materialized_expr, 1, 1);
+		sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(proj_lo_p->projection_exprs), key_entry);
+		const logical_attr_def* output_attr;
+		if(found_entry != NULL)
+		{
+			delete_sql_expression_hashed_entry(key_entry); // duplicate : frees materialized_expr too
+			output_attr = found_entry->value;
+		}
+		else
+		{
+			insert_in_hashmap(&(proj_lo_p->projection_exprs), key_entry);
+			dstring minted;
+			get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+			logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(proj_lo_p->output_def, &minted);
+			deinit_dstring(&minted);
+			new_attr->value = key_entry;
+			key_entry->value = new_attr;
+			output_attr = new_attr;
+		}
+
+		dstring reference_name;
+		init_empty_dstring(&reference_name, 0);
+		if(!snprintf_dstring(&reference_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
+			exit(-1);
+		return new_valued_sql_expr(SQL_VAR, reference_name);
+	}
 
 	// PHASE 2
-	// again loop over aggregates_and_variables
-		// if variable
-			// if it is referencable by proj_lo_p->input_operator add a SQL_VAR expression carry forwarding it, put this in loop for replacement
-			// else skip it
-		// if aggregate recursively call this same function on it, store the return value for replacement in list
+	// build one rewrite list : (original node -> its already-cloned replacement), in the pre-order the nodes
+	// will be met during cloning, then splice them all in a single pass with the cloning list helper
+	//   - a variable produced by the input      : carry it forward as a projection column, rewrite to it
+	//   - a variable the input cannot produce    : leave it (correlated, for an outer scope)
+	//   - an aggregate                           : recursively resolve each of its parameters and push the
+	//                                              resolved parameter in as it is (no renaming here)
 
-	// return final cloned expression
+	// upper bound : every level-1 variable, plus every aggregate parameter
+	cy_uint max_rewrites = found_count;
+	for(cy_uint i = 0; i < found_count; i++)
+	{
+		const sql_expression* found_expr = get_from_front_of_arraylist(&aggregates_and_variables, i);
+		if(found_expr->type != SQL_VAR)
+			max_rewrites += get_element_count_arraylist(&(found_expr->param_expr_list));
+	}
+
+	arraylist rewrite_nodes;
+	arraylist rewrite_clones;
+	initialize_arraylist(&rewrite_nodes, max_rewrites);
+	initialize_arraylist(&rewrite_clones, max_rewrites);
+
+	for(cy_uint i = 0; i < found_count; i++)
+	{
+		const sql_expression* found_expr = get_from_front_of_arraylist(&aggregates_and_variables, i);
+
+		if(found_expr->type == SQL_VAR)
+		{
+			// a correlated variable (not produced by the input) is left for an outer scope
+			dstring referenced_name;
+			if(!reference_variable_from_consumer_operator(proj_lo_p->input_operator, &(found_expr->value), &referenced_name))
+				continue;
+
+			// carry the input column forward as a column of this projection (reusing an identical one if present)
+			sql_expression* carry_forward_expr = new_valued_sql_expr(SQL_VAR, referenced_name); // consumes referenced_name
+			sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(carry_forward_expr, 1, 0);
+			sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(proj_lo_p->projection_exprs), key_entry);
+			const logical_attr_def* output_attr;
+			if(found_entry != NULL)
+			{
+				delete_sql_expression_hashed_entry(key_entry);
+				output_attr = found_entry->value;
+			}
+			else
+			{
+				insert_in_hashmap(&(proj_lo_p->projection_exprs), key_entry);
+				dstring minted;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+				logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(proj_lo_p->output_def, &minted);
+				deinit_dstring(&minted);
+				new_attr->value = key_entry;
+				key_entry->value = new_attr;
+				output_attr = new_attr;
+			}
+
+			dstring reference_name;
+			init_empty_dstring(&reference_name, 0);
+			if(!snprintf_dstring(&reference_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
+				exit(-1);
+
+			if(is_full_arraylist(&rewrite_nodes) && !expand_arraylist(&rewrite_nodes))
+				exit(-1);
+			push_back_to_arraylist(&rewrite_nodes, found_expr);
+			if(is_full_arraylist(&rewrite_clones) && !expand_arraylist(&rewrite_clones))
+				exit(-1);
+			push_back_to_arraylist(&rewrite_clones, new_valued_sql_expr(SQL_VAR, reference_name)); // consumes reference_name
+		}
+		else
+		{
+			// an aggregate : resolve each of its parameters and push the resolved form in place of the parameter
+			for(cy_uint a = 0; a < get_element_count_arraylist(&(found_expr->param_expr_list)); a++)
+			{
+				const sql_expression* param = get_from_front_of_arraylist(&(found_expr->param_expr_list), a);
+				sql_expression* resolved_param = recursive_projection_resolver(param, proj_lo_p, sqi, lqp_p, error);
+				if(*error)
+				{
+					for(cy_uint k = 0; k < get_element_count_arraylist(&rewrite_clones); k++)
+						delete_clone_sql_expr((sql_expression*) get_from_front_of_arraylist(&rewrite_clones, k));
+					deinitialize_arraylist(&rewrite_clones);
+					deinitialize_arraylist(&rewrite_nodes);
+					deinitialize_arraylist(&aggregates_and_variables);
+					return NULL;
+				}
+
+				if(is_full_arraylist(&rewrite_nodes) && !expand_arraylist(&rewrite_nodes))
+					exit(-1);
+				push_back_to_arraylist(&rewrite_nodes, param);
+				if(is_full_arraylist(&rewrite_clones) && !expand_arraylist(&rewrite_clones))
+					exit(-1);
+				push_back_to_arraylist(&rewrite_clones, resolved_param);
+			}
+		}
+	}
+
+	deinitialize_arraylist(&aggregates_and_variables);
+
+	// one pass : splice every already-cloned replacement into a clone of input_expr (ownership of each spliced
+	// clone passes to the returned tree)
+	sql_expression* result = clone_sql_expr_from_pre_ordered_cloning_list(input_expr, &rewrite_nodes, &rewrite_clones);
+
+	deinitialize_arraylist(&rewrite_nodes);
+	deinitialize_arraylist(&rewrite_clones);
+
+	return result;
 }
 
 static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, int is_consumer_aggregate_operator, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
@@ -393,86 +541,14 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			if(*error)
 				return NULL;
 
-			// check if the expression can be made a complete part of projection logical node
+			// when the consumer is not an aggregation, first rewrite any sub-expression this projection already
+			// computes to a reference to that existing column
+			if(is_consumer_aggregate_operator == 0)
 			{
-				// break into level 1 variables and aggregates
-				arraylist accessibles_found;
-				(*error) = find_all_aggregates_and_variables_from_expr(cloned_expr, sqi, &accessibles_found);
-
-				// ensure this projection can compute all nodes
-				int resolvable_by_projection = 1;
-				for(cy_uint i = 0; i < get_element_count_arraylist(&accessibles_found); i++)
-				{
-					const sql_expression* expr_node = get_from_front_of_arraylist(&accessibles_found, i);
-					if(expr_node->type != SQL_VAR)
-					{
-						resolvable_by_projection = 0;
-						break;
-					}
-
-					dstring varible_unambiguous_name;
-					if(reference_variable_from_consumer_operator(lo_p->input_operator, &(expr_node->value), &varible_unambiguous_name))
-					{
-						deinit_dstring(&varible_unambiguous_name);
-						continue;
-					}
-					else
-					{
-						resolvable_by_projection = 0;
-						break;
-					}
-				}
-
-				deinitialize_arraylist(&accessibles_found);
-
-				if(is_consumer_aggregate_operator)
-					resolvable_by_projection = 0;
-
-				if(resolvable_by_projection)
-				{
-					// try inserting it in the projection_exprs
-					sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(cloned_expr, 1, 1);
-					const sql_expression_hashed_entry* found_entry = find_equals_in_hashmap(&(lo_p->projection_exprs), key_entry);
-					if(found_entry != NULL)
-					{
-						delete_sql_expression_hashed_entry(key_entry);
-						const logical_attr_def* output_attr = found_entry->value;
-						dstring return_var_name;
-						init_empty_dstring(&return_var_name, 0);
-						if(!snprintf_dstring(&return_var_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
-							exit(-1);
-						return new_valued_sql_expr(SQL_VAR, return_var_name);
-					}
-					else
-					{
-						insert_in_hashmap(&(lo_p->projection_exprs), key_entry);
-						dstring return_var_name_minted;
-						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&return_var_name_minted, "attr", lqp_p);
-						logical_attr_def* output_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &return_var_name_minted);
-						deinit_dstring(&return_var_name_minted);
-						output_attr->value = key_entry;
-						key_entry->value = output_attr;
-						dstring return_var_name;
-						init_empty_dstring(&return_var_name, 0);
-						if(!snprintf_dstring(&return_var_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
-							exit(-1);
-						return new_valued_sql_expr(SQL_VAR, return_var_name);
-					}
-				}
-			}
-
-			// comes here only if it is not resolvable by projection
-
-			// replace cloned_expr with computation already done by this projection
-			{
-				// check if any parts of sql expression has already been computed by this projection, if yes replace this already done work
 				arraylist matching_sub_exprs;
 				arraylist matching_expr_map_entries;
 				matching_keys_from_sql_expression_hashmap(cloned_expr, &(lo_p->projection_exprs), &matching_sub_exprs, &matching_expr_map_entries);
 
-				// each matched sub-expression is replaced by a reference to the column this projection already
-				// computes it as; that reference must be tuple-qualified ("<this output tuple>.<attr>") so it
-				// stays resolvable downstream - a bare attr name has no tuple and cannot be referenced
 				dstring* matching_expr_map_entry_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_expr_map_entries));
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_expr_map_entries); i++)
 				{
@@ -486,7 +562,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				delete_clone_sql_expr(cloned_expr);
 				cloned_expr = cloned_expr1;
 
-				// destroy matching names
 				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_expr_map_entries); i++)
 					deinit_dstring(&matching_expr_map_entry_names[i]);
 				free(matching_expr_map_entry_names);
@@ -495,67 +570,13 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 				deinitialize_arraylist(&matching_expr_map_entries);
 			}
 
-			// get all variables that are in the input operator and need to be carry forwarded
-			{
-				arraylist matching_sub_exprs;
-				arraylist matching_attrs;
-				matching_attrs_from_logical_tuple_def(cloned_expr, lo_p->input_operator->output_def, &matching_sub_exprs, &matching_attrs);
+			// finally, always resolve the (remaining) expression through this projection
+			sql_expression* resolved_expr = recursive_projection_resolver(cloned_expr, lo_p, sqi, lqp_p, error);
+			delete_clone_sql_expr(cloned_expr);
+			if(*error)
+				return NULL;
 
-				dstring* matching_attrs_name = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_attrs));
-
-				// for each variable the input operator produces, make this projection carry it forward as a column of
-				// its own (reusing an identical carry-forward column if one already exists), and record the
-				// projection-qualified name to reference it by
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
-				{
-					const logical_attr_def* input_attr = get_from_front_of_arraylist(&matching_attrs, i);
-
-					// a SQL_VAR referencing the attribute in the input operator's output : "<input tuple>.<attr>"
-					dstring input_qualified_name;
-					init_empty_dstring(&input_qualified_name, 0);
-					if(!snprintf_dstring(&input_qualified_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->input_operator->output_def->name)), printf_dstring_params(&(input_attr->name))))
-						exit(-1);
-					sql_expression* carry_forward_expr = new_valued_sql_expr(SQL_VAR, input_qualified_name);
-
-					// insert it into this projection's expressions, reusing an identical one if present
-					sql_expression_hashed_entry* key_entry = get_new_sql_expression_hashed_entry(carry_forward_expr, 1, 0);
-					sql_expression_hashed_entry* found_entry = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(lo_p->projection_exprs), key_entry);
-					const logical_attr_def* output_attr;
-					if(found_entry != NULL)
-					{
-						delete_sql_expression_hashed_entry(key_entry);
-						output_attr = found_entry->value;
-					}
-					else
-					{
-						insert_in_hashmap(&(lo_p->projection_exprs), key_entry);
-						logical_attr_def* new_attr = push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &(input_attr->name));
-						new_attr->value = key_entry;
-						key_entry->value = new_attr;
-						output_attr = new_attr;
-					}
-
-					// the projection-qualified name used to reference this carried-forward column
-					init_empty_dstring(&matching_attrs_name[i], 0);
-					if(!snprintf_dstring(&matching_attrs_name[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(output_attr->name))))
-						exit(-1);
-				}
-
-				// rewrite the expression so those input variables now reference this projection's own columns
-				sql_expression* cloned_expr1 = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &matching_sub_exprs, matching_attrs_name);
-				delete_clone_sql_expr(cloned_expr);
-				cloned_expr = cloned_expr1;
-
-				// destroy matching names
-				for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
-					deinit_dstring(&matching_attrs_name[i]);
-				free(matching_attrs_name);
-
-				deinitialize_arraylist(&matching_sub_exprs);
-				deinitialize_arraylist(&matching_attrs);
-			}
-
-			return cloned_expr;
+			return resolved_expr;
 		}
 
 		// case 6
