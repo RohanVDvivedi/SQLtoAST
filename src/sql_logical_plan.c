@@ -627,10 +627,89 @@ static sql_expression* recursive_aggregate_resolver(const sql_expression* input_
 		exit(-1);
 	return new_valued_sql_expr(SQL_VAR, reference_name);
 }
+
 static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_query_plan* lqp_p, int* error)
 {
 	switch(lo_p->type)
 	{
+		// case 0
+		// acts like source, but you first resolve variables here at this level
+		// and then propogates it upwards
+		case RENAME_LOGI_OP :
+		{
+			// resolve all variables at this level first
+			// these are out source boundary operators, so if you can resolve them from this operators outputs we are done
+			arraylist matching_sub_exprs;
+			arraylist matching_attrs;
+			matching_attrs_from_logical_tuple_def(input_expr, lo_p->output_def, &matching_sub_exprs, &matching_attrs);
+
+			// get matching attr names list
+			dstring* matching_attrs_names = malloc(sizeof(dstring) * get_element_count_arraylist(&matching_attrs));
+			for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
+			{
+				init_empty_dstring(&matching_attrs_names[i], 0);
+				if(!snprintf_dstring(&matching_attrs_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(((const logical_attr_def*)get_from_front_of_arraylist(&matching_attrs, i))->name))))
+					exit(-1);
+			}
+
+			// construct cloned_expr
+			sql_expression* cloned_expr = clone_sql_expr_from_pre_ordered_naming_list(input_expr, &matching_sub_exprs, matching_attrs_names);
+
+			// destroy matching names
+			for(cy_uint i = 0; i < get_element_count_arraylist(&matching_attrs); i++)
+				deinit_dstring(&matching_attrs_names[i]);
+			free(matching_attrs_names);
+
+			deinitialize_arraylist(&matching_sub_exprs);
+			deinitialize_arraylist(&matching_attrs);
+
+			{
+				// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
+				sql_expression* cloned_expr1 = split_insert_expression_for_consumer_operator(cloned_expr, lo_p->input_operator, sqi, lqp_p, error);
+				if(*error)
+					return NULL;
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = cloned_expr1;
+			}
+
+			// now you can add in additional attributes if needed
+			// if new attributes were added to input operator reflect them here
+			for(cy_uint i = get_attrs_count_in_logical_tuple_def(lo_p->output_def); i < get_attrs_count_in_logical_tuple_def(lo_p->input_operator->output_def); i++)
+				push_back_new_attr_in_logical_tuple_def(lo_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(lo_p->input_operator->output_def, i)->name));
+
+			// the delegate resolved against the input's output namespace; since this operator mirrors its
+			// input 1:1, rewrite every variable that names an input output column to the same-position column
+			// of THIS operator's own output, so the returned clone is solvable from lo_p's own output_def
+			{
+				arraylist passed_sub_exprs;
+				arraylist passed_attrs;
+				matching_attrs_from_logical_tuple_def(cloned_expr, lo_p->input_operator->output_def, &passed_sub_exprs, &passed_attrs);
+
+				dstring* passed_names = malloc(sizeof(dstring) * get_element_count_arraylist(&passed_attrs));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&passed_attrs); i++)
+				{
+					const logical_attr_def* in_attr = get_from_front_of_arraylist(&passed_attrs, i);
+					const logical_attr_def* out_attr = get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, in_attr->position_index);
+					init_empty_dstring(&passed_names[i], 0);
+					if(!snprintf_dstring(&passed_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(out_attr->name))))
+						exit(-1);
+				}
+
+				sql_expression* requalified = clone_sql_expr_from_pre_ordered_naming_list(cloned_expr, &passed_sub_exprs, passed_names);
+				delete_clone_sql_expr(cloned_expr);
+				cloned_expr = requalified;
+
+				for(cy_uint i = 0; i < get_element_count_arraylist(&passed_attrs); i++)
+					deinit_dstring(&passed_names[i]);
+				free(passed_names);
+				deinitialize_arraylist(&passed_sub_exprs);
+				deinitialize_arraylist(&passed_attrs);
+			}
+
+			// return final cloned_expr
+			return cloned_expr;
+		}
+
 		// case 1
 		// pass through cases make a new variable name if resolved and lets it flow through by inserting it as new name in the output on success from its parents
 		case SELECTION_LOGI_OP :
@@ -682,7 +761,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		// case 2
 		case TABLE_SCAN_LOGI_OP :
 		case CTE_SCAN_LOGI_OP :
-		case RENAME_LOGI_OP :
 		// case 3
 		case INNER_JOIN_LOGI_OP :
 		case LEFT_JOIN_LOGI_OP :
@@ -694,7 +772,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case DISTINCT_LOGI_OP :
 		case UNION_LOGI_OP :
 		case INTERSECT_LOGI_OP :
-		case EXCEPT_LOGI_OP :
+		case EXCEPT_LOGI_OP : // for set operators you can not extend it, and there is also no scope of looking variables up before it's execution, hence they act like source operators
 		{
 			// these are out source boundary operators, so if you can resolve them from this operators outputs we are done
 			arraylist matching_sub_exprs;
