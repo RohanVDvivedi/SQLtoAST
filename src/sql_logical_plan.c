@@ -1236,6 +1236,8 @@ static void process_logical_planning_for_sub_queries_of_operator(logical_operato
 // collect the sub-queries of expr and plan each of them under parent_operator (which must be fully built)
 static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, logical_plan_error* error, logical_query_plan* lqp_p)
 {
+	if(expr == NULL) // e.g. a cross join carries no ON expression
+		return;
 	arraylist sub_queries;
 	initialize_arraylist(&sub_queries, 0);
 	collect_all_sub_queries_from_expr(expr, &sub_queries);
@@ -1249,6 +1251,8 @@ static void process_logical_planning_for_sub_queries_of_operator(logical_operato
 	for(cy_uint i = 0 ; i < get_element_count_arraylist(sub_queries); i++)
 	{
 		sql_dql* sub_query = (sql_dql*) get_from_front_of_arraylist(sub_queries, i);
+		if(sub_query->logical_plan != NULL) // idempotent : this sub-query already has a logical plan bound, skip it
+			continue;
 		logical_plan* lp_p = get_new_logical_plan(&get_dstring_pointing_to_literal_cstring(""), NULL);
 		lp_p->parent_operator = parent_operator;
 		if(is_full_arraylist(&(lqp_p->sub_queries)) && !expand_arraylist(&(lqp_p->sub_queries)))
@@ -1259,6 +1263,7 @@ static void process_logical_planning_for_sub_queries_of_operator(logical_operato
 		if(*error)
 			return;
 		fix_ordering_for_logical_plan(lp_p);
+		sub_query->logical_plan = lp_p; // bind this sub-query's dql to its own plan here, in its owner, after it is fully built
 	}
 }
 
@@ -2041,7 +2046,80 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 		lo_out_p = limit_op;
 	}
 
-	((sql_dql*)dql)->logical_plan = lp_p; // holder only; not cleared on failure
+	// FINAL SUB-QUERY BINDING SWEEP :
+	// every sub-query node reachable from an operator's completed (cloned) expression must have a logical
+	// plan bound. the per-clause passes above bind most of them, but an aggregate-argument sub-query is
+	// off-loaded into a pre-aggregation projection AFTER that projection's own pass has already run (and the
+	// keyless-aggregate paths have no such pass at all), leaving its node unbound. walk every operator once
+	// more over its final stored expressions and bind anything still unplanned. plan_sub_queries_of_expression
+	// is idempotent (already-bound sub-queries are skipped), so correctly-bound nodes are left untouched and
+	// plans with no straggler (every existing case) are produced byte-for-byte as before.
+	//
+	// FIXPOINT : planning a straggler can itself fold a fresh column (carrying its own sub-query) into an
+	// operator of this plan -- e.g. an aggregate nested inside the straggler that lifts to this query, whose
+	// argument carries a sub-query. so repeat the whole walk until a complete pass binds nothing new. this is
+	// correct regardless of operator order or how deep the cascade goes; it terminates because the number of
+	// sub-queries is finite and each pass binds at least one more (or none, which stops the loop).
+	cy_uint sub_queries_before_pass;
+	do
+	{
+	sub_queries_before_pass = get_element_count_arraylist(&(lqp_p->sub_queries));
+	for(cy_uint oi = 0; oi < get_element_count_arraylist(&(lp_p->operators)); oi++)
+	{
+		logical_operator* swp = (logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), oi);
+		switch(swp->type)
+		{
+			case PROJECTION_LOGI_OP :
+			{
+				for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(swp->output_def); k++)
+				{
+					sql_expression_hashed_entry* he = (sql_expression_hashed_entry*) get_attr_def_by_position_from_logical_tuple_def(swp->output_def, k)->value;
+					if(he != NULL && he->key_expr != NULL)
+					{
+						plan_sub_queries_of_expression(he->key_expr, swp, sqi, error, lqp_p);
+						if((*error))
+							return NULL;
+					}
+				}
+				break;
+			}
+			case SELECTION_LOGI_OP :
+			{
+				plan_sub_queries_of_expression(swp->selection_expr, swp, sqi, error, lqp_p);
+				if((*error))
+					return NULL;
+				break;
+			}
+			case OFFSET_LOGI_OP :
+			case LIMIT_LOGI_OP :
+			{
+				plan_sub_queries_of_expression(swp->count_expr, swp, sqi, error, lqp_p);
+				if((*error))
+					return NULL;
+				break;
+			}
+			case INNER_JOIN_LOGI_OP :
+			case LEFT_JOIN_LOGI_OP :
+			case RIGHT_JOIN_LOGI_OP :
+			case FULL_JOIN_LOGI_OP :
+			case SEMI_JOIN_LOGI_OP :
+			case ANTI_JOIN_LOGI_OP :
+			{
+				plan_sub_queries_of_expression(swp->join_expr, swp, sqi, error, lqp_p);
+				if((*error))
+					return NULL;
+				break;
+			}
+			default :
+				break;
+		}
+	}
+	} while(get_element_count_arraylist(&(lqp_p->sub_queries)) != sub_queries_before_pass); // repeat until a full pass binds nothing new
+
+	// dql->logical_plan is deliberately NOT set here. it is bound by the caller that owns this dql's plan --
+	// the main query (get_logical_query_plan_for_sql) and each expression sub-query (process_logical_planning_
+	// for_sub_queries_of_operator). set-operation branches and FROM sub-queries are planned into the enclosing
+	// plan, so they must not receive a back-pointer to a plan that is not their own.
 	return lo_out_p;
 }
 
@@ -2093,6 +2171,7 @@ logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_
 				break;
 			}
 			fix_ordering_for_logical_plan(lqp_p->main_query);
+			((sql_dql*)(sql->dql_query))->logical_plan = lqp_p->main_query; // bind the main (outermost) query's dql to its plan here, outside process_logical_planning_for_dql
 			break;
 		}
 		default :
@@ -2132,8 +2211,69 @@ static void notify_delete_logical_plan(void* resource_p, const void* data_p)
 	delete_logical_plan((logical_plan*)(data_p));
 }
 
+// A plan clones its expressions but SHARES the parser's sub-query dqls (see sql_expression_clone.c :
+// "right_sub_query is just copied and not clone"), and delete_clone_sql_expr does not free them. so the
+// logical_plan back-pointer written onto those shared dqls during planning would dangle once the plan is
+// torn down. these helpers null it back out so a later re-plan of the same AST stays correct -- the
+// idempotent skip in sub-query planning treats an unplanned dql as the one whose logical_plan is NULL.
+static traversal_status null_sub_query_plan_ref_callback(const sql_expression* expr, void* unused)
+{
+	if((expr->type == SQL_SUB_QUERY || expr->type == SQL_EXISTS) && expr->sub_query != NULL)
+		expr->sub_query->logical_plan = NULL;
+	else if(expr->type == SQL_IN && expr->in_sub_query != NULL)
+		expr->in_sub_query->logical_plan = NULL;
+	else if((expr->type == SQL_GT || expr->type == SQL_GTE || expr->type == SQL_LT || expr->type == SQL_LTE || expr->type == SQL_EQ || expr->type == SQL_NEQ)
+			&& expr->cmp_rhs_quantfier != SQL_CMP_NONE && expr->right_sub_query != NULL)
+		expr->right_sub_query->logical_plan = NULL;
+	return CONTINUE_ITERATION;
+}
+static void null_sub_query_plan_refs_in_expr(const sql_expression* expr)
+{
+	if(expr != NULL)
+		iterate_over_sql_expr(expr, null_sub_query_plan_ref_callback, NULL, NULL);
+}
+// walk every expression this operator holds, nulling the back-pointer on every sub-query dql reachable from
+// it. delete_logical_plan and delete_logical_query_plan reach this through their normal teardown of every
+// operator, so tearing down at any of the three levels clears the sub-query back-pointers.
+static void null_sub_query_plan_refs_in_operator(logical_operator* lo_p)
+{
+	switch(lo_p->type)
+	{
+		case SELECTION_LOGI_OP :
+			null_sub_query_plan_refs_in_expr(lo_p->selection_expr);
+			break;
+		case OFFSET_LOGI_OP :
+		case LIMIT_LOGI_OP :
+			null_sub_query_plan_refs_in_expr(lo_p->count_expr);
+			break;
+		case INNER_JOIN_LOGI_OP :
+		case LEFT_JOIN_LOGI_OP :
+		case RIGHT_JOIN_LOGI_OP :
+		case FULL_JOIN_LOGI_OP :
+		case SEMI_JOIN_LOGI_OP :
+		case ANTI_JOIN_LOGI_OP :
+			null_sub_query_plan_refs_in_expr(lo_p->join_expr);
+			break;
+		case PROJECTION_LOGI_OP :
+			if(lo_p->output_def != NULL)
+			{
+				for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(lo_p->output_def); k++)
+				{
+					sql_expression_hashed_entry* he = (sql_expression_hashed_entry*) get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, k)->value;
+					if(he != NULL)
+						null_sub_query_plan_refs_in_expr(he->key_expr);
+				}
+			}
+			break;
+		default : // AGGREGATION / SORT / set-op / etc hold only variable references, never a sub-query of their own
+			break;
+	}
+}
+
 static void delete_logical_operator(logical_operator* lo_p)
 {
+	null_sub_query_plan_refs_in_operator(lo_p); // clear shared-dql back-pointers before the expressions holding them are freed
+
 	if(lo_p->output_def != NULL)
 		delete_logical_tuple_def(lo_p->output_def);
 
