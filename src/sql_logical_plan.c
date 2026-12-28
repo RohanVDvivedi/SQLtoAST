@@ -1953,7 +1953,8 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			push_back_to_arraylist(&(sort_op->sort_key_attrs), k);
 			k->value = key_desc[i] ? ((void*) k) : NULL;
 		}
-		free(key_positions); free(key_desc);
+		free(key_positions);
+		free(key_desc);
 
 		lo_out_p = sort_op;
 
