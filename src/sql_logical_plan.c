@@ -1528,6 +1528,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 					key_ref->value = key_attr;
 					key_attr->value = key_ref;
 					insert_in_hashmap(&(agg_op->agg_info.key_exprs), key_ref);
+
+					plan_sub_queries_of_expression(key_expr, proj_earlier_op, sqi, error, lqp_p); // key_expr belongs to the proj_earlier_op
+					if(*error)
+						return NULL;
 				}
 
 				lo_out_p = agg_op;
@@ -1880,7 +1884,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 			key_positions[i] = key_col->position_index;
 			key_desc[i] = (ob->dir == ORDER_BY_DESC);
 
-			plan_sub_queries_of_expression(ob->ordering_expr, sort_op, sqi, error, lqp_p);
+			plan_sub_queries_of_expression(ob->ordering_expr, (proj_op != NULL) ? proj_op : sort_op, sqi, error, lqp_p); // parent_operator of this ordering_expr is proj_op of the sort operator if it exists else it is sort operator itself
 			if((*error))
 			{
 				free(key_positions);
