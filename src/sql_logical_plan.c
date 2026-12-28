@@ -687,8 +687,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			}
 
 			return cloned;
-
-			return cloned;
 		}
 
 		// case 0
