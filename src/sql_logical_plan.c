@@ -1473,37 +1473,58 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, co
 				{
 					const sql_expression* key_expr = get_from_front_of_arraylist(&(dql->select_query.group_by), i);
 
-					// resolve the key against the pre-aggregation projection itself : case 5 materializes it
-					// as a column of that projection and hands back a single variable referencing it. a key
-					// carrying an aggregate (or otherwise not producible as one column) comes back as a non
-					// variable and is rejected
-					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op, sqi, lqp_p, error);
+					// resolve the key through the pre-aggregation projection's INPUT (like ORDER BY resolves a
+					// sort key through its producer), so a computed key, or one carrying a correlated operand,
+					// comes back expressed over that input instead of being rejected for not already being a
+					// single column
+					sql_expression* key_clone = split_insert_expression_for_consumer_operator(key_expr, proj_earlier_op->input_operator, sqi, lqp_p, error);
 					if(*error)
 						return NULL;
-					if(key_clone->type != SQL_VAR)
+
+					// a group key must carry no level-1 aggregate and only variables the projection's input can
+					// produce (locally or by correlation); otherwise it cannot be grouped on
+					if(!has_no_1_level_aggregates_and_has_only_accessible_variables(key_clone, proj_earlier_op, sqi, error))
 					{
 						delete_clone_sql_expr(key_clone);
-						(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
 						return NULL;
 					}
 
-					// the variable names the projection column holding this key; if it does not name one of
-					// that projection's columns (e.g. an ambiguous or unproducible key), reject it
-					logical_attr_def* proj_attr = get_attr_def_by_identifier_from_logical_tuple_def(proj_earlier_op->output_def, &(key_clone->value));
-					if(proj_attr == NULL)
+					// materialize the key as a column of the pre-aggregation projection (reusing an identical one
+					// if present); ownership of key_clone passes to the projection
+					sql_expression_hashed_entry* proj_entry = get_new_sql_expression_hashed_entry(key_clone, 1, 1);
+					sql_expression_hashed_entry* proj_found = (sql_expression_hashed_entry*) find_equals_in_hashmap(&(proj_earlier_op->projection_exprs), proj_entry);
+					logical_attr_def* proj_attr;
+					if(proj_found != NULL)
 					{
-						delete_clone_sql_expr(key_clone);
-						(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
-						return NULL;
+						delete_sql_expression_hashed_entry(proj_entry); // duplicate : frees key_clone too
+						proj_attr = proj_found->value;
+					}
+					else
+					{
+						insert_in_hashmap(&(proj_earlier_op->projection_exprs), proj_entry);
+						dstring minted;
+						get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&minted, "attr", lqp_p);
+						proj_attr = push_back_new_attr_in_logical_tuple_def(proj_earlier_op->output_def, &minted);
+						deinit_dstring(&minted);
+						proj_entry->value = proj_attr;
+						proj_attr->value = proj_entry;
 					}
 
-					// mirror it as a key attribute of the aggregation output, and keep that same projection
-					// output variable in key_exprs - it is exactly the form split_insert yields when a later
-					// clause's key reference is resolved against the aggregation, so the key equivalence matches
+					// mirror it as a key attribute of the aggregation output, and keep the reference
+					// "<proj output tuple>.<attr>" in key_exprs - exactly the form split_insert yields when a
+					// later clause's key reference is resolved against the aggregation, so key equivalence
+					// matches. group keys stay the first keys_count output columns of the aggregation, in
+					// group-by order (this ordering convention is kept intact)
 					logical_attr_def* key_attr = push_back_new_attr_in_logical_tuple_def(agg_op->output_def, &(proj_attr->name));
 					agg_op->agg_info.keys_count++;
 
-					sql_expression_hashed_entry* key_ref = get_new_sql_expression_hashed_entry(key_clone, 1, 1);
+					dstring key_ref_name;
+					init_empty_dstring(&key_ref_name, 0);
+					if(!snprintf_dstring(&key_ref_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(proj_earlier_op->output_def->name)), printf_dstring_params(&(proj_attr->name))))
+						exit(-1);
+					sql_expression* key_ref_expr = new_valued_sql_expr(SQL_VAR, key_ref_name); // consumes key_ref_name
+
+					sql_expression_hashed_entry* key_ref = get_new_sql_expression_hashed_entry(key_ref_expr, 1, 1);
 					key_ref->value = key_attr;
 					key_attr->value = key_ref;
 					insert_in_hashmap(&(agg_op->agg_info.key_exprs), key_ref);
