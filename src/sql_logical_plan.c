@@ -641,6 +641,56 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 {
 	switch(lo_p->type)
 	{
+		// case -1
+		// is pass through but does not allow adding any attributes to this operator
+		case DISTINCT_LOGI_OP :
+		{
+			// a pass-through operator's schema mirrors its input's schema; delegate to the single input operator
+			sql_expression* cloned = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, lqp_p, error);
+			if(*error)
+				return NULL;
+
+			// if new attributes were added to input operator, we can not let them propogated
+			if(get_attrs_count_in_logical_tuple_def(lo_p->output_def) != get_attrs_count_in_logical_tuple_def(lo_p->input_operator->output_def))
+			{
+				(*error) = LOGICAL_PLAN_UNCOMPUTABLE_INTERMEDIATE;
+				return NULL;
+			}
+
+			// the delegate resolved against the input's output namespace; since this pass-through mirrors its
+			// input 1:1, rewrite every variable that names an input output column to the same-position column
+			// of THIS operator's own output, so the returned clone is solvable from lo_p's own output_def
+			{
+				arraylist passed_sub_exprs;
+				arraylist passed_attrs;
+				matching_attrs_from_logical_tuple_def(cloned, lo_p->input_operator->output_def, &passed_sub_exprs, &passed_attrs);
+
+				dstring* passed_names = malloc(sizeof(dstring) * get_element_count_arraylist(&passed_attrs));
+				for(cy_uint i = 0; i < get_element_count_arraylist(&passed_attrs); i++)
+				{
+					const logical_attr_def* in_attr = get_from_front_of_arraylist(&passed_attrs, i);
+					const logical_attr_def* out_attr = get_attr_def_by_position_from_logical_tuple_def(lo_p->output_def, in_attr->position_index);
+					init_empty_dstring(&passed_names[i], 0);
+					if(!snprintf_dstring(&passed_names[i], printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(lo_p->output_def->name)), printf_dstring_params(&(out_attr->name))))
+						exit(-1);
+				}
+
+				sql_expression* requalified = clone_sql_expr_from_pre_ordered_naming_list(cloned, &passed_sub_exprs, passed_names);
+				delete_clone_sql_expr(cloned);
+				cloned = requalified;
+
+				for(cy_uint i = 0; i < get_element_count_arraylist(&passed_attrs); i++)
+					deinit_dstring(&passed_names[i]);
+				free(passed_names);
+				deinitialize_arraylist(&passed_sub_exprs);
+				deinitialize_arraylist(&passed_attrs);
+			}
+
+			return cloned;
+
+			return cloned;
+		}
+
 		// case 0
 		// acts like source, but you first resolve variables here at this level
 		// and then propogates it upwards
@@ -778,7 +828,6 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
 		// case 4
-		case DISTINCT_LOGI_OP :
 		case UNION_LOGI_OP :
 		case INTERSECT_LOGI_OP :
 		case EXCEPT_LOGI_OP : // for set operators you can not extend it, and there is also no scope of looking variables up before it's execution, hence they act like source operators
