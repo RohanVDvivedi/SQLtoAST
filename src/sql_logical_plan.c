@@ -1499,11 +1499,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 							if(!has_no_1_level_aggregates_and_has_only_accessible_variables(join_op->join_expr, join_op, sqi, error))
 								return NULL;
 
-							// plan all sub-queries of the ON expression under the now-ready join operator
-							plan_sub_queries_of_expression(join_op->join_expr, join_op, sqi, interim_var_counter, error);
-							if((*error))
-								return NULL;
-
 							break;
 						}
 						case USING_JOIN_CONDITION :
@@ -1538,10 +1533,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(where_op->selection_expr, where_op, sqi, error))
-					return NULL;
-
-				plan_sub_queries_of_expression(where_op->selection_expr, where_op, sqi, interim_var_counter, error);
-				if((*error))
 					return NULL;
 
 				scanned_input = where_op;
@@ -1628,14 +1619,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 					insert_in_hashmap(&(agg_op->agg_info.key_exprs), key_ref);
 				}
 
-				for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(proj_earlier_op->output_def); i++)
-				{
-					sql_expression_hashed_entry* proj_ent = get_attr_def_by_position_from_logical_tuple_def(proj_earlier_op->output_def, i)->value;
-					plan_sub_queries_of_expression(proj_ent->key_expr, proj_earlier_op, sqi, interim_var_counter, error);
-					if((*error))
-						return NULL;
-				} // aggregation operator never own it's own sub queries they get off-loaded to proj_earlier_op
-
 				lo_out_p = agg_op;
 				has_aggregation = 1;
 			}
@@ -1677,10 +1660,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 				if((*error))
 					return NULL;
 				if(!has_no_1_level_aggregates_and_has_only_accessible_variables(having_op->selection_expr, having_op, sqi, error))
-					return NULL;
-
-				plan_sub_queries_of_expression(having_op->selection_expr, having_op, sqi, interim_var_counter, error);
-				if((*error))
 					return NULL;
 
 				lo_out_p = having_op;
@@ -1824,14 +1803,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 						any_as = 1;
 				}
 				free(clones);
-
-				for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(proj_op->output_def); i++)
-				{
-					sql_expression_hashed_entry* proj_ent = get_attr_def_by_position_from_logical_tuple_def(proj_op->output_def, i)->value;
-					plan_sub_queries_of_expression(proj_ent->key_expr, proj_op, sqi, interim_var_counter, error);
-					if((*error))
-						return NULL;
-				}
 
 				lo_out_p = proj_op;
 			}
@@ -2002,17 +1973,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		free(key_positions);
 		free(key_desc);
 
-		if(proj_op != NULL)
-		{
-			for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(proj_op->output_def); i++)
-			{
-				sql_expression_hashed_entry* proj_ent = get_attr_def_by_position_from_logical_tuple_def(proj_op->output_def, i)->value;
-				plan_sub_queries_of_expression(proj_ent->key_expr, proj_op, sqi, interim_var_counter, error);
-				if((*error))
-					return NULL;
-			}
-		} // sort operation will never have sub queries of it's own
-
 		lo_out_p = sort_op;
 
 		// a sort key we had to materialize (here or through case 1's push-down) leaves the sort carrying
@@ -2062,10 +2022,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		if(!has_no_1_level_aggregates_and_has_only_accessible_variables(offset_op->count_expr, offset_op, sqi, error)) // this expression will surely never have variables pointing to this logical plan 
 			return NULL;
 
-		plan_sub_queries_of_expression(offset_op->count_expr, offset_op, sqi, interim_var_counter, error);
-		if((*error))
-			return NULL;
-
 		lo_out_p = offset_op;
 	}
 
@@ -2082,10 +2038,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		if((*error))
 			return NULL;
 		if(!has_no_1_level_aggregates_and_has_only_accessible_variables(limit_op->count_expr, limit_op, sqi, error)) // this expression will surely never have variables pointing to this logical plan 
-			return NULL;
-
-		plan_sub_queries_of_expression(limit_op->count_expr, limit_op, sqi, interim_var_counter, error);
-		if((*error))
 			return NULL;
 
 		lo_out_p = limit_op;
