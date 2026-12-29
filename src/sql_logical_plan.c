@@ -27,7 +27,10 @@
 	LIMIT
 */
 
+// FORWARD DECLARATIONS FOR LOGICAL PLAN
 static logical_plan* get_new_default_logical_plan();
+
+// UTILITIES FOR LOGICAL OPERATOR
 
 char const * const logical_operator_names[] = {
 	[TABLE_SCAN_LOGI_OP]  = "TABLE_SCAN",
@@ -68,7 +71,7 @@ static int is_right_input_def_accessible(logical_operator_type type)
 	}
 }
 
-// utility toolkit to find aggregate function calls below
+// FIND UTILITIES
 
 typedef struct find_all_aggregates_and_variables_from_expr_context find_all_aggregates_and_variables_from_expr_context;
 struct find_all_aggregates_and_variables_from_expr_context
@@ -77,7 +80,6 @@ struct find_all_aggregates_and_variables_from_expr_context
 	const schema_query_interface* sqi;
 	logical_plan_error* error;
 };
-
 static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_callback(const sql_expression* expr, void* context)
 {
 	find_all_aggregates_and_variables_from_expr_context* faavfec = context;
@@ -110,7 +112,6 @@ static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_ca
 	else
 		return CONTINUE_ITERATION;
 }
-
 static int find_all_aggregates_and_variables_from_expr(const sql_expression* expr, const schema_query_interface* sqi, arraylist* aggregates_and_variables_found)
 {
 	int error = 0;
@@ -128,14 +129,11 @@ static int find_all_aggregates_and_variables_from_expr(const sql_expression* exp
 	return error;
 }
 
-// utility toolkit to find sub_query references below
-
 typedef struct find_all_sub_query_from_expr_context find_all_sub_query_from_expr_context;
 struct find_all_sub_query_from_expr_context
 {
 	arraylist* sub_queries_found;
 };
-
 static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const sql_expression* expr, void* context)
 {
 	find_all_sub_query_from_expr_context* fasfec = context;
@@ -161,7 +159,6 @@ static traversal_status find_all_sub_queries_from_expr_pre_order_callback(const 
 
 	return CONTINUE_ITERATION;
 }
-
 static int collect_all_sub_queries_from_expr(const sql_expression* expr, arraylist* sub_queries_found)
 {
 	find_all_sub_query_from_expr_context fasfec = {
@@ -173,7 +170,7 @@ static int collect_all_sub_queries_from_expr(const sql_expression* expr, arrayli
 	return LOGICAL_PLAN_SUCCESS;
 }
 
-// create an intermediate variable query variable name for the intermediate tuple from query plan
+// UNIQUENESS FOR INTERMEDIATES UTILITY
 
 static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dstring* interim_variable_name, const char* prefix, uint64_t* interim_var_counter)
 {
@@ -182,10 +179,8 @@ static void get_unique_interim_variable_or_tuple_name_for_logical_query_plan(dst
 		exit(-1);
 }
 
-// get referenced variable
+// REFERENCE VISIBLE IN CONSUMER OF lo_p UTILITIES
 
-// varible_unambiguous_name will be set to the unambiguous name for this variable whose tuple name is not yet known
-// lo_p is the operator that may be producing variable_name
 static int reference_variable_from_consumer_operator(const logical_operator* lo_p, const dstring* varible_name, dstring* varible_unambiguous_name)
 {
 	if(lo_p == NULL)
