@@ -124,27 +124,20 @@ struct logical_plan
 {
 	dstring cte_name; // valid only if it is a CTE, for main query or sub_query this is absent and set to empty string
 
-	logical_operator* parent_operator; // the parent operator whose sql_expression created a sub_query for this logical_plan, NULL for main_query and for CTE
+	hashmap cte_queries; // accessible CTEs defined at this level, this is a hashmap of cte_name -> logical_plan, may contain duplicates
+	logical_plan* cte_stack; // chase this pointer, if the cte_queries does not resolve a cte
+
+	logical_operator* parent_operator; // the parent operator whose sql_expression created a sub_query for this logical_plan, NULL for main_query and for main_query in the CTE
 
 	arraylist operators; // logical_operators linked to each other
 
 	logical_operator* output_operator; // volcano model should pull from this operator to get output tuples
 
+	arraylist sub_queries; // need references to delete them, this is an arraylist of all logical_plan-s that are sub_queries in the operators of this logical_plan
+
 	// -------
 
-	bstnode embed_node_by_cte_name;
-};
-
-typedef struct logical_query_plan logical_query_plan;
-struct logical_query_plan
-{
-	logical_plan* main_query; // main_query
-
-	hashmap cte_queries; // need to store them by name to access their output_def when needed
-
-	arraylist sub_queries; // need references to delete them
-
-	uint64_t interim_var_counter; // starts with 1 and increments forever
+	bstnode embed_node_by_cte_name; // embedded node for the cte_queries hashmap
 };
 
 typedef enum logical_plan_error logical_plan_error;
@@ -162,13 +155,13 @@ enum logical_plan_error
 	LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH = -9,
 };
 
-// sql must be DQL or DML
-logical_query_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
+// sql must be DQL or DML, else you surely get LOGICAL_PLAN_UNSUPPORTED_QUERY
+logical_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
 
-void delete_logical_query_plan(logical_query_plan* lqp_p);
+void delete_logical_plan(logical_plan* lp_p);
 
 // debug print of the whole logical query plan (main query, CTEs and sub-queries), each operator
 // identified by its plan_index so the operator chain can be followed without operator pointers
-void print_logical_query_plan(const logical_query_plan* lqp_p);
+void print_logical_plan(const logical_plan* lp_p);
 
 #endif
