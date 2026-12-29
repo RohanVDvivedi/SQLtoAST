@@ -27,6 +27,8 @@
 	LIMIT
 */
 
+static logical_plan* get_new_default_logical_plan();
+
 char const * const logical_operator_names[] = {
 	[TABLE_SCAN_LOGI_OP]  = "TABLE_SCAN",
 	[CTE_SCAN_LOGI_OP]    = "CTE_SCAN",
@@ -65,10 +67,6 @@ static int is_right_input_def_accessible(logical_operator_type type)
 			return 0;
 	}
 }
-
-// delete function declarations to keep handy
-
-static void delete_logical_operator(logical_operator* lo_p);
 
 // utility toolkit to find aggregate function calls below
 
@@ -1095,39 +1093,6 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 	return lo_p;
 }
 
-// callbacks for hash map to find cte-s by name
-
-static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_vp)
-{
-	const logical_plan* lp1_p = lp1_vp;
-	const logical_plan* lp2_p = lp2_vp;
-	return compare_dstring(&(lp1_p->cte_name), &(lp2_p->cte_name));
-}
-
-static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
-{
-	const logical_plan* lp_p = lp_vp;
-	cy_uint hash_value = 0;
-	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_name));
-	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_name)); i++)
-		hash_value = (3 * hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
-	return hash_value;
-}
-
-static logical_plan* get_new_default_logical_plan()
-{
-	logical_plan* lp_p = malloc(sizeof(logical_plan));
-	init_empty_dstring(&(lp_p->cte_name), 0);
-	initialize_hashmap(&(lp_p->cte_queries), ELEMENTS_AS_LINKEDLIST_INSERT_AT_HEAD, 5, &simple_hasher(hash_logical_plan_by_cte_name), &simple_comparator(compare_logical_plan_by_cte_name), offsetof(logical_plan, embed_node_by_cte_name));
-	lp_p->cte_stack = NULL;
-	lp_p->parent_operator = NULL;
-	initialize_arraylist(&(lp_p->operators), 0);
-	lp_p->output_operator = NULL;
-	initialize_arraylist(&(lp_p->sub_queries), 0);
-	initialize_bstnode(&(lp_p->embed_node_by_cte_name));
-	return lp_p;
-}
-
 static void fix_ordering_for_logical_plan(logical_plan* lp_p)
 {
 	arraylist new_ordered_operators;
@@ -1249,8 +1214,6 @@ static int expression_has_1_level_aggregate(const sql_expression* expr, const sc
 }
 
 static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
-
-static void process_logical_planning_for_sub_queries_of_operator(logical_operator* parent_operator, arraylist* sub_queries, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
 
 // collect the sub-queries of expr and plan each of them under parent_operator (which must be fully built)
 static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
@@ -2141,6 +2104,37 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 }
 
 // create logical plan
+
+static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_vp)
+{
+	const logical_plan* lp1_p = lp1_vp;
+	const logical_plan* lp2_p = lp2_vp;
+	return compare_dstring(&(lp1_p->cte_name), &(lp2_p->cte_name));
+}
+
+static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
+{
+	const logical_plan* lp_p = lp_vp;
+	cy_uint hash_value = 0;
+	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_name));
+	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_name)); i++)
+		hash_value = (3 * hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
+	return hash_value;
+}
+
+static logical_plan* get_new_default_logical_plan()
+{
+	logical_plan* lp_p = malloc(sizeof(logical_plan));
+	init_empty_dstring(&(lp_p->cte_name), 0);
+	initialize_hashmap(&(lp_p->cte_queries), ELEMENTS_AS_LINKEDLIST_INSERT_AT_HEAD, 5, &simple_hasher(hash_logical_plan_by_cte_name), &simple_comparator(compare_logical_plan_by_cte_name), offsetof(logical_plan, embed_node_by_cte_name));
+	lp_p->cte_stack = NULL;
+	lp_p->parent_operator = NULL;
+	initialize_arraylist(&(lp_p->operators), 0);
+	lp_p->output_operator = NULL;
+	initialize_arraylist(&(lp_p->sub_queries), 0);
+	initialize_bstnode(&(lp_p->embed_node_by_cte_name));
+	return lp_p;
+}
 
 logical_plan* get_logical_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error)
 {
