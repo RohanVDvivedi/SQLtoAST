@@ -1210,7 +1210,9 @@ static int expression_has_1_level_aggregate(const sql_expression* expr, const sc
 
 static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
 
-// collect the sub-queries of expr and plan each of them under parent_operator (which must be fully built)
+// iterate over all the operators in the logical plan and populate and plan their sub query plans for lp_p
+static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
+
 static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
 	if(expr == NULL) // e.g. a cross join carries no ON expression
@@ -1228,23 +1230,87 @@ static void plan_sub_queries_of_expression(const sql_expression* expr, logical_o
 			continue;
 
 		logical_plan* lp_p = get_new_default_logical_plan();
+		if(is_full_arraylist(&(parent_operator->parent_plan->sub_queries)) && !expand_arraylist(&(parent_operator->parent_plan->sub_queries)))
+			exit(-1);
+		push_back_to_arraylist(&(parent_operator->parent_plan->sub_queries), lp_p);
 
 		// process CTEs first
 		lp_p->cte_stack = parent_operator->parent_plan; // sub query is allowed to use parent query's CTEs
 
 		lp_p->parent_operator = parent_operator;
-		if(is_full_arraylist(&(lp_p->parent_operator->parent_plan->sub_queries)) && !expand_arraylist(&(lp_p->parent_operator->parent_plan->sub_queries)))
-			exit(-1);
-		push_back_to_arraylist(&(lp_p->parent_operator->parent_plan->sub_queries), lp_p);
 
 		lp_p->output_operator = process_logical_planning_for_dql(sub_query, lp_p, sqi, interim_var_counter, error); // uses the interim_var_counter form the parent query
 		if(*error)
-			return;
+			break;
 		fix_ordering_for_logical_plan(lp_p);
+
+		plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
+		if((*error) != LOGICAL_PLAN_SUCCESS)
+			break;
+
 		sub_query->logical_plan = lp_p; // bind this sub-query's dql to its own plan here, in its owner, after it is fully built
 	}
 
 	deinitialize_arraylist(&sub_queries);
+}
+
+static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
+{
+	cy_uint sub_queries_before_pass;
+	do
+	{
+		sub_queries_before_pass = get_element_count_arraylist(&(lp_p->sub_queries));
+		for(cy_uint oi = 0; oi < get_element_count_arraylist(&(lp_p->operators)); oi++)
+		{
+			logical_operator* swp = (logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), oi);
+			switch(swp->type)
+			{
+				case PROJECTION_LOGI_OP :
+				{
+					for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(swp->output_def); k++)
+					{
+						sql_expression_hashed_entry* he = (sql_expression_hashed_entry*) get_attr_def_by_position_from_logical_tuple_def(swp->output_def, k)->value;
+						if(he != NULL && he->key_expr != NULL)
+						{
+							plan_sub_queries_of_expression(he->key_expr, swp, sqi, interim_var_counter, error);
+							if((*error))
+								return ;
+						}
+					}
+					break;
+				}
+				case SELECTION_LOGI_OP :
+				{
+					plan_sub_queries_of_expression(swp->selection_expr, swp, sqi, interim_var_counter, error);
+					if((*error))
+						return ;
+					break;
+				}
+				case OFFSET_LOGI_OP :
+				case LIMIT_LOGI_OP :
+				{
+					plan_sub_queries_of_expression(swp->count_expr, swp, sqi, interim_var_counter, error);
+					if((*error))
+						return ;
+					break;
+				}
+				case INNER_JOIN_LOGI_OP :
+				case LEFT_JOIN_LOGI_OP :
+				case RIGHT_JOIN_LOGI_OP :
+				case FULL_JOIN_LOGI_OP :
+				case SEMI_JOIN_LOGI_OP :
+				case ANTI_JOIN_LOGI_OP :
+				{
+					plan_sub_queries_of_expression(swp->join_expr, swp, sqi, interim_var_counter, error);
+					if((*error))
+						return ;
+					break;
+				}
+				default :
+					break;
+			}
+		}
+	}while(get_element_count_arraylist(&(lp_p->sub_queries)) != sub_queries_before_pass); // repeat until a full pass binds nothing new
 }
 
 static logical_operator* process_logical_planning_for_relation_input(const relation_input* ri_p, logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
@@ -2025,76 +2091,6 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		lo_out_p = limit_op;
 	}
 
-	// FINAL SUB-QUERY BINDING SWEEP :
-	// every sub-query node reachable from an operator's completed (cloned) expression must have a logical
-	// plan bound. the per-clause passes above bind most of them, but an aggregate-argument sub-query is
-	// off-loaded into a pre-aggregation projection AFTER that projection's own pass has already run (and the
-	// keyless-aggregate paths have no such pass at all), leaving its node unbound. walk every operator once
-	// more over its final stored expressions and bind anything still unplanned. plan_sub_queries_of_expression
-	// is idempotent (already-bound sub-queries are skipped), so correctly-bound nodes are left untouched and
-	// plans with no straggler (every existing case) are produced byte-for-byte as before.
-	//
-	// FIXPOINT : planning a straggler can itself fold a fresh column (carrying its own sub-query) into an
-	// operator of this plan -- e.g. an aggregate nested inside the straggler that lifts to this query, whose
-	// argument carries a sub-query. so repeat the whole walk until a complete pass binds nothing new. this is
-	// correct regardless of operator order or how deep the cascade goes; it terminates because the number of
-	// sub-queries is finite and each pass binds at least one more (or none, which stops the loop).
-	cy_uint sub_queries_before_pass;
-	do
-	{
-		sub_queries_before_pass = get_element_count_arraylist(&(lp_p->sub_queries));
-		for(cy_uint oi = 0; oi < get_element_count_arraylist(&(lp_p->operators)); oi++)
-		{
-			logical_operator* swp = (logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), oi);
-			switch(swp->type)
-			{
-				case PROJECTION_LOGI_OP :
-				{
-					for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(swp->output_def); k++)
-					{
-						sql_expression_hashed_entry* he = (sql_expression_hashed_entry*) get_attr_def_by_position_from_logical_tuple_def(swp->output_def, k)->value;
-						if(he != NULL && he->key_expr != NULL)
-						{
-							plan_sub_queries_of_expression(he->key_expr, swp, sqi, interim_var_counter, error);
-							if((*error))
-								return NULL;
-						}
-					}
-					break;
-				}
-				case SELECTION_LOGI_OP :
-				{
-					plan_sub_queries_of_expression(swp->selection_expr, swp, sqi, interim_var_counter, error);
-					if((*error))
-						return NULL;
-					break;
-				}
-				case OFFSET_LOGI_OP :
-				case LIMIT_LOGI_OP :
-				{
-					plan_sub_queries_of_expression(swp->count_expr, swp, sqi, interim_var_counter, error);
-					if((*error))
-						return NULL;
-					break;
-				}
-				case INNER_JOIN_LOGI_OP :
-				case LEFT_JOIN_LOGI_OP :
-				case RIGHT_JOIN_LOGI_OP :
-				case FULL_JOIN_LOGI_OP :
-				case SEMI_JOIN_LOGI_OP :
-				case ANTI_JOIN_LOGI_OP :
-				{
-					plan_sub_queries_of_expression(swp->join_expr, swp, sqi, interim_var_counter, error);
-					if((*error))
-						return NULL;
-					break;
-				}
-				default :
-					break;
-			}
-		}
-	}while(get_element_count_arraylist(&(lp_p->sub_queries)) != sub_queries_before_pass); // repeat until a full pass binds nothing new
-
 	return lo_out_p;
 }
 
@@ -2158,6 +2154,13 @@ logical_plan* get_logical_plan_for_sql(const sql* sql, const schema_query_interf
 				break;
 			}
 			fix_ordering_for_logical_plan(lp_p);
+			plan_sub_queries_of_logical_plan(lp_p, sqi, &interim_var_counter, error);
+			if((*error) != LOGICAL_PLAN_SUCCESS)
+			{
+				delete_logical_plan(lp_p);
+				lp_p = NULL;
+				break;
+			}
 			((sql_dql*)(sql->dql_query))->logical_plan = lp_p; // bind the main (outermost) query's dql to its plan here, outside process_logical_planning_for_dql
 			break;
 		}
