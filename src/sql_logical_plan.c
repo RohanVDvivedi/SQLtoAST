@@ -66,7 +66,7 @@ static int is_right_input_def_accessible(logical_operator_type type)
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
 			return 1;
-		default : // false even for UNION, DISTINCT and EXCEPT as her eonly the left_input_operator->output_def governs the output_def of these operators
+		default : // false even for UNION, DISTINCT and EXCEPT as here only the left_input_operator->output_def governs the output_def of these operators
 			return 0;
 	}
 }
@@ -2388,9 +2388,9 @@ static void print_logical_plan_recursive(const logical_plan* lp_p, int tabs)
 
 	print_tabs(tabs);
 	if(!is_empty_dstring(&(lp_p->cte_name)))
-		printf("PLAN (CTE " printf_dstring_format ") @ %p", printf_dstring_params(&(lp_p->cte_name)), lp_p);
+		printf("PLAN (CTE " printf_dstring_format ") @ %p\n", printf_dstring_params(&(lp_p->cte_name)), lp_p);
 	else
-		printf("PLAN %p", lp_p);
+		printf("PLAN %p\n", lp_p);
 
 	if(lp_p->parent_operator != NULL)
 	{
