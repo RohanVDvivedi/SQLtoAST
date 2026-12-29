@@ -2,9 +2,16 @@
 #include<inttypes.h>
 
 #include<sqltoast/sql_logical_plan.h>
+#include<sqltoast/sql_expression_iter.h>
+#include<sqltoast/sql_expression_clone.h>
+
+#include<cutlery/cutlery_math.h>
+
+#include<stdlib.h>
+#include<inttypes.h>
 
 /*
-	logical order of the sql clauses
+	logical order of the sql clauses as processed in this file
 
 	FROM
 	JOIN
@@ -19,14 +26,6 @@
 	OFFSET
 	LIMIT
 */
-
-#include<sqltoast/sql_expression_iter.h>
-#include<sqltoast/sql_expression_clone.h>
-
-#include<cutlery/cutlery_math.h>
-
-#include<stdlib.h>
-#include<inttypes.h>
 
 char const * const logical_operator_names[] = {
 	[TABLE_SCAN_LOGI_OP]  = "TABLE_SCAN",
@@ -78,7 +77,7 @@ struct find_all_aggregates_and_variables_from_expr_context
 {
 	arraylist* found;
 	const schema_query_interface* sqi;
-	int* error;
+	logical_plan_error* error;
 };
 
 static traversal_status find_all_aggregates_and_variables_from_expr_pre_order_callback(const sql_expression* expr, void* context)
@@ -227,9 +226,9 @@ static int reference_variable_from_consumer_operator(const logical_operator* lo_
 */
 
 // NULL return means error
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, int* error);
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
 
-static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, int* error)
+static sql_expression* split_insert_expression_via_parent_plan(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
 	logical_operator* po = lo_p->parent_plan->parent_operator;
 
@@ -310,7 +309,7 @@ static void matching_keys_from_sql_expression_hashmap_skipping_aggregates(const 
 // (used while resolving the argument of an aggregate that this scope computes, so a correlated operand must
 // become a pre-aggregation column); when clear, only variables local to proj_lo_p->input_operator are folded
 // and a correlated reference is left in place for the consumer to resolve by correlation
-static sql_expression* recursive_projection_resolver(const sql_expression* input_expr, logical_operator* proj_lo_p, int fold_correlated, const schema_query_interface* sqi, uint64_t* interim_var_counter, int* error)
+static sql_expression* recursive_projection_resolver(const sql_expression* input_expr, logical_operator* proj_lo_p, int fold_correlated, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
 	arraylist aggregates_and_variables;
 	(*error) = find_all_aggregates_and_variables_from_expr(input_expr, sqi, &aggregates_and_variables);
@@ -635,7 +634,7 @@ static sql_expression* recursive_aggregate_resolver(const sql_expression* input_
 	return new_valued_sql_expr(SQL_VAR, reference_name);
 }
 
-static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, int* error)
+static sql_expression* split_insert_expression_for_consumer_operator(const sql_expression* input_expr, logical_operator* lo_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
 	switch(lo_p->type)
 	{
@@ -1188,7 +1187,7 @@ static logical_operator_type logical_op_type_for_join(join_type jt)
 // here lo_p is the operator that is going to accept this as expression inside of it
 // the returned clone from split_insert is executable by lo_p only if it contains no level-1 aggregate
 // function calls and every one of its variables resolves to an output of lo_p's own input operator(s)
-static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql_expression* cloned_expr, logical_operator* lo_p, const schema_query_interface* sqi, int* error)
+static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql_expression* cloned_expr, logical_operator* lo_p, const schema_query_interface* sqi, logical_plan_error* error)
 {
 	arraylist found;
 	(*error) = find_all_aggregates_and_variables_from_expr(cloned_expr, sqi, &found);
@@ -1228,7 +1227,7 @@ static int has_no_1_level_aggregates_and_has_only_accessible_variables(const sql
 
 // true if expr has at least one level-1 aggregate function call : a query with no GROUP BY that still
 // references aggregates needs an implicit (keyless) aggregation inserted for them to be computed
-static int expression_has_1_level_aggregate(const sql_expression* expr, const schema_query_interface* sqi, int* error)
+static int expression_has_1_level_aggregate(const sql_expression* expr, const schema_query_interface* sqi, logical_plan_error* error)
 {
 	arraylist found;
 	(*error) = find_all_aggregates_and_variables_from_expr(expr, sqi, &found);
