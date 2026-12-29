@@ -114,13 +114,13 @@ int main()
 			};
 
 			logical_plan_error error;
-			logical_query_plan* lqp_p = get_logical_query_plan_for_sql(sqlast, &sqi, &error);
+			logical_plan* lp_p = get_logical_plan_for_sql(sqlast, &sqi, &error);
 
 			if(!error)
 			{
-				print_logical_query_plan(lqp_p);
+				print_logical_plan(lp_p);
 
-				delete_logical_query_plan(lqp_p);
+				delete_logical_plan(lp_p);
 			}
 			else
 				printf("plan_error = %d\n", error);

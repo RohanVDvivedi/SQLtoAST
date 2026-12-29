@@ -156,7 +156,7 @@ enum logical_plan_error
 };
 
 // sql must be DQL or DML, else you surely get LOGICAL_PLAN_UNSUPPORTED_QUERY
-logical_plan* get_logical_query_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
+logical_plan* get_logical_plan_for_sql(const sql* sql, const schema_query_interface* sqi, logical_plan_error* error);
 
 void delete_logical_plan(logical_plan* lp_p);
 
