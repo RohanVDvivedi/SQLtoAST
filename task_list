@@ -1,7 +1,11 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
- * add support for CTEs
+ * new source scan operators
+  * SUB_QUERY_SCAN_LOGI_OP
+  * CTE_SCAN_LOGI_OP
+  * both hold logical_plan pointer
+ * lateral joins support
 
 TO BE PICKED TASKS
 
