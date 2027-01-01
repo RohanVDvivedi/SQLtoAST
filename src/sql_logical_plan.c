@@ -1413,11 +1413,31 @@ static logical_operator* process_logical_planning_for_relation_input(const relat
 	{
 		case RELATION :
 		{
+			// first find a cte that matches
+			logical_plan* found_cte = find_cte_by_cte_name_from_current_plan(lp_p, &(ri_p->relation_name));
+			if(found_cte != NULL)
+			{
+				dstring interim_cte_scan_name;
+				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_cte_scan_name, "cte_sc", interim_var_counter);
+				lo_out_p = get_new_logical_operator(CTE_SCAN_LOGI_OP, get_new_logical_tuple_def(&interim_cte_scan_name, 10), lp_p);
+				deinit_dstring(&interim_cte_scan_name);
+
+				lo_out_p->cte = found_cte;
+
+				// output_def now can be populated
+				{
+					logical_operator* lo_cte_out_p = found_cte->output_operator;
+					for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(lo_cte_out_p->output_def); i++)
+						push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(lo_cte_out_p->output_def, i)->name));
+				}
+
+				break;
+			}
+
+			// if not find table from the schema
 			logical_tuple_def* table_def = sqi->fetch_table_schema_by_name(&(ri_p->relation_name), sqi->schema_context);
 			if(table_def == NULL)
 			{
-				// check for finding ctes will be done later
-
 				(*error) = LOGICAL_PLAN_UNIDENTIFIED_TABLE;
 				return NULL;
 			}
