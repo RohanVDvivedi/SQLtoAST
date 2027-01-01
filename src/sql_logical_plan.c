@@ -2059,6 +2059,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		deinit_dstring(&offset_name);
 		offset_op->input_operator = lo_out_p;
 
+		// the offset preserves its producer's rows : mirror every producer column into its own output
+		for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(offset_op->input_operator->output_def); i++)
+			push_back_new_attr_in_logical_tuple_def(offset_op->output_def, &(get_attr_def_by_position_from_logical_tuple_def(offset_op->input_operator->output_def, i)->name));
+
 		// a count expression carries no columns of this query, so it is resolved against the parent plan
 		offset_op->count_expr = split_insert_expression_via_parent_plan(dql->offset_expr, offset_op, sqi, interim_var_counter, error);
 		if((*error))
@@ -2076,6 +2080,10 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 		logical_operator* limit_op = get_new_logical_operator(LIMIT_LOGI_OP, get_new_logical_tuple_def(&limit_name, 10), lp_p);
 		deinit_dstring(&limit_name);
 		limit_op->input_operator = lo_out_p;
+
+		// the limit preserves its producer's rows : mirror every producer column into its own output
+		for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(limit_op->input_operator->output_def); i++)
+			push_back_new_attr_in_logical_tuple_def(limit_op->output_def, &(get_attr_def_by_position_from_logical_tuple_def(limit_op->input_operator->output_def, i)->name));
 
 		// a count expression carries no columns of this query, so it is resolved against the parent plan
 		limit_op->count_expr = split_insert_expression_via_parent_plan(dql->limit_expr, limit_op, sqi, interim_var_counter, error);
