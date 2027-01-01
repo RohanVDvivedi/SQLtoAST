@@ -30,6 +30,7 @@ enum logical_operator_type
 {
 	// source operator
 	TABLE_SCAN_LOGI_OP = 0,        // logical_tuple_def same as table, values in it becomes NULL
+	SUB_QUERY_SCAN_LOGI_OP,        // logical_tuple_def same as sql_dql's output_def, values in it becomes NULL
 	CTE_SCAN_LOGI_OP,              // logical_tuple_def same as cte's output_def, values in it becomes NULL
 
 	// unary operators
