@@ -1,13 +1,13 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
- * new source scan operators
-  * SUB_QUERY_SCAN_LOGI_OP
-  * CTE_SCAN_LOGI_OP
-  * both hold logical_plan pointer
- * lateral joins support
-  * 4 new join types, again they act like source and just like existing types when they are source just check their output_def and pass split insert to parent operator's inputs as producer
-  * for on expr it can see both left and right side tuple_defs and right side can only see left side tuyple defs and parents, this needs special care
+  * SUB_QUERY_SCAN_LOGI_OP, holds sql_dql, integrate with relation input
+  * CTE_SCAN_LOGI_OP, holds logical_plan pointer, make a function to find the right cte by name, if it is recursive cte fail
+ * lateral join
+  * fails if left join or full outer join
+  * LATERAL_MATCHER -> outputs left join with no on condition
+  * LATERAL_LEFT_JOIN / LATERAL_INNER_JOIN -> has on condition on the single input, fail rest of the joins
+ * recursive cte
 
 TO BE PICKED TASKS
 
