@@ -98,7 +98,7 @@ struct logical_operator
 	union
 	{
 		sql_dql* sub_query;                         // type = SUB_QUERY_SCAN_LOGI_OP, look at it's logical_plan to find the sub_query to be scanned
-		sql_cte* cte;                               // type = CTE_SCAN_LOGI_OP, look at it's logical_plan to find the cte to be scanned
+		logical_plan* cte;                          // type = CTE_SCAN_LOGI_OP, look at it's logical_plan to find the cte to be scanned
 		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
 		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions whose variables pointing to attributes in input_operator's output_def
 		aggregation_info agg_info;					// type = AGGREGATION_LOGI_OP

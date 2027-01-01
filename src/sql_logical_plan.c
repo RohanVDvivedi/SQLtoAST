@@ -1140,6 +1140,15 @@ static void fix_ordering_for_logical_plan(logical_plan* lp_p)
 		((logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), i))->plan_index = i;
 }
 
+static logical_plan* find_cte_by_cte_name_from_current_plan(logical_plan* curr_lp_p, const dstring* cte_name)
+{
+	logical_plan* cte_found = find_equals_in_hashmap(&(curr_lp_p->cte_queries), cte_name);
+	if(cte_found != NULL)
+		return cte_found;
+
+	return find_cte_by_cte_name_from_current_plan(curr_lp_p->cte_stack, cte_name);
+}
+
 static logical_operator_type logical_op_type_for_join(join_type jt)
 {
 	switch(jt)
