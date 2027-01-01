@@ -1,7 +1,6 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
-  * CTE_SCAN_LOGI_OP, holds logical_plan pointer, make a function to find the right cte by name, if it is recursive cte fail
  * lateral join
   * fails if left join or full outer join
   * LATERAL_MATCHER -> outputs left join with no on condition
