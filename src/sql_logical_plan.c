@@ -33,25 +33,26 @@ static logical_plan* get_new_default_logical_plan();
 // UTILITIES FOR LOGICAL OPERATOR
 
 char const * const logical_operator_names[] = {
-	[TABLE_SCAN_LOGI_OP]  = "TABLE_SCAN",
-	[CTE_SCAN_LOGI_OP]    = "CTE_SCAN",
-	[SELECTION_LOGI_OP]   = "SELECTION",
-	[PROJECTION_LOGI_OP]  = "PROJECTION",
-	[RENAME_LOGI_OP]      = "RENAME",
-	[AGGREGATION_LOGI_OP] = "AGGREGATION",
-	[SORT_LOGI_OP]        = "SORT",
-	[DISTINCT_LOGI_OP]    = "DISTINCT",
-	[INNER_JOIN_LOGI_OP]  = "INNER_JOIN",
-	[LEFT_JOIN_LOGI_OP]   = "LEFT_JOIN",
-	[RIGHT_JOIN_LOGI_OP]  = "RIGHT_JOIN",
-	[FULL_JOIN_LOGI_OP]   = "FULL_JOIN",
-	[SEMI_JOIN_LOGI_OP]   = "SEMI_JOIN",
-	[ANTI_JOIN_LOGI_OP]   = "ANTI_JOIN",
-	[UNION_LOGI_OP]       = "UNION",
-	[INTERSECT_LOGI_OP]   = "INTERSECT",
-	[EXCEPT_LOGI_OP]      = "EXCEPT",
-	[OFFSET_LOGI_OP]      = "OFFSET",
-	[LIMIT_LOGI_OP]       = "LIMIT",
+	[TABLE_SCAN_LOGI_OP]     = "TABLE_SCAN",
+	[SUB_QUERY_SCAN_LOGI_OP] = "SUB_QUERY_SCAN_LOGI_OP",
+	[CTE_SCAN_LOGI_OP]       = "CTE_SCAN",
+	[SELECTION_LOGI_OP]      = "SELECTION",
+	[PROJECTION_LOGI_OP]     = "PROJECTION",
+	[RENAME_LOGI_OP]         = "RENAME",
+	[AGGREGATION_LOGI_OP]    = "AGGREGATION",
+	[SORT_LOGI_OP]           = "SORT",
+	[DISTINCT_LOGI_OP]       = "DISTINCT",
+	[INNER_JOIN_LOGI_OP]     = "INNER_JOIN",
+	[LEFT_JOIN_LOGI_OP]      = "LEFT_JOIN",
+	[RIGHT_JOIN_LOGI_OP]     = "RIGHT_JOIN",
+	[FULL_JOIN_LOGI_OP]      = "FULL_JOIN",
+	[SEMI_JOIN_LOGI_OP]      = "SEMI_JOIN",
+	[ANTI_JOIN_LOGI_OP]      = "ANTI_JOIN",
+	[UNION_LOGI_OP]          = "UNION",
+	[INTERSECT_LOGI_OP]      = "INTERSECT",
+	[EXCEPT_LOGI_OP]         = "EXCEPT",
+	[OFFSET_LOGI_OP]         = "OFFSET",
+	[LIMIT_LOGI_OP]          = "LIMIT",
 };
 
 // access operator->right_input_operator and it's operator->right_input_operator->output_def only if this call succeeds on operator->type
@@ -807,6 +808,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 
 		// case 2
 		case TABLE_SCAN_LOGI_OP :
+		case SUB_QUERY_SCAN_LOGI_OP :
 		case CTE_SCAN_LOGI_OP :
 		// case 3
 		case INNER_JOIN_LOGI_OP :
@@ -1024,6 +1026,11 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 
 	switch(type)
 	{
+		case SUB_QUERY_SCAN_LOGI_OP :
+		{
+			lo_p->sub_query = NULL;
+			break;
+		}
 		case SELECTION_LOGI_OP :
 		{
 			lo_p->selection_expr = NULL;
@@ -1212,6 +1219,7 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 
 // iterate over all the operators in the logical plan and populate and plan their sub query plans for lp_p
 static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
+static void plan_sub_query(sql_dql* sub_query, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error);
 
 static void plan_sub_queries_of_expression(const sql_expression* expr, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
@@ -1229,29 +1237,39 @@ static void plan_sub_queries_of_expression(const sql_expression* expr, logical_o
 		if(sub_query->logical_plan != NULL) // idempotent : this sub-query already has a logical plan bound, skip it
 			continue;
 
-		logical_plan* lp_p = get_new_default_logical_plan();
-		if(is_full_arraylist(&(parent_operator->parent_plan->sub_queries)) && !expand_arraylist(&(parent_operator->parent_plan->sub_queries)))
-			exit(-1);
-		push_back_to_arraylist(&(parent_operator->parent_plan->sub_queries), lp_p);
-
-		// process CTEs first
-		lp_p->cte_stack = parent_operator->parent_plan; // sub query is allowed to use parent query's CTEs
-
-		lp_p->parent_operator = parent_operator;
-
-		lp_p->output_operator = process_logical_planning_for_dql(sub_query, lp_p, sqi, interim_var_counter, error); // uses the interim_var_counter form the parent query
-		if(*error)
-			break;
-		fix_ordering_for_logical_plan(lp_p);
-
-		plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
+		plan_sub_query(sub_query, parent_operator, sqi, interim_var_counter, error);
 		if((*error) != LOGICAL_PLAN_SUCCESS)
 			break;
-
-		sub_query->logical_plan = lp_p; // bind this sub-query's dql to its own plan here, in its owner, after it is fully built
 	}
 
 	deinitialize_arraylist(&sub_queries);
+}
+
+static void plan_sub_query(sql_dql* sub_query, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
+{
+	if(sub_query->logical_plan != NULL) // idempotent : this sub-query already has a logical plan bound, skip it
+		return;
+
+	logical_plan* lp_p = get_new_default_logical_plan();
+	if(is_full_arraylist(&(parent_operator->parent_plan->sub_queries)) && !expand_arraylist(&(parent_operator->parent_plan->sub_queries)))
+		exit(-1);
+	push_back_to_arraylist(&(parent_operator->parent_plan->sub_queries), lp_p);
+
+	// process CTEs first
+	lp_p->cte_stack = parent_operator->parent_plan; // sub query is allowed to use parent query's CTEs
+
+	lp_p->parent_operator = parent_operator;
+
+	lp_p->output_operator = process_logical_planning_for_dql(sub_query, lp_p, sqi, interim_var_counter, error); // uses the interim_var_counter form the parent query
+	if((*error) != LOGICAL_PLAN_SUCCESS)
+		return;
+	fix_ordering_for_logical_plan(lp_p);
+
+	plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
+	if((*error) != LOGICAL_PLAN_SUCCESS)
+		return;
+
+	sub_query->logical_plan = lp_p; // bind this sub-query's dql to its own plan here, in its owner, after it is fully built
 }
 
 static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
@@ -1265,6 +1283,16 @@ static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_qu
 			logical_operator* swp = (logical_operator*) get_from_front_of_arraylist(&(lp_p->operators), oi);
 			switch(swp->type)
 			{
+				case SUB_QUERY_SCAN_LOGI_OP :
+				{
+					if(swp->sub_query != NULL)
+					{
+						plan_sub_query(swp->sub_query, swp, sqi, interim_var_counter, error);
+						if((*error))
+							return ;
+					}
+					break;
+				}
 				case PROJECTION_LOGI_OP :
 				{
 					for(cy_uint k = 0; k < get_attrs_count_in_logical_tuple_def(swp->output_def); k++)
@@ -1335,9 +1363,25 @@ static logical_operator* process_logical_planning_for_relation_input(const relat
 		}
 		case SUB_QUERY :
 		{
-			lo_out_p = process_logical_planning_for_dql(ri_p->sub_query, lp_p, sqi, interim_var_counter, error);
-			if(*error)
+			dstring interim_sub_query_name;
+			get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_sub_query_name, "sub_qu", interim_var_counter);
+			lo_out_p = get_new_logical_operator(SUB_QUERY_SCAN_LOGI_OP, get_new_logical_tuple_def(&interim_sub_query_name, 10), lp_p);
+			deinit_dstring(&interim_sub_query_name);
+
+			// lets plan the sub query first
+			plan_sub_query(ri_p->sub_query, lo_out_p, sqi, interim_var_counter, error);
+			if((*error) != LOGICAL_PLAN_SUCCESS)
 				return NULL;
+
+			lo_out_p->sub_query = ri_p->sub_query;
+
+			// output_def now can be populated
+			{
+				logical_operator* lo_sub_query_out_p = ((logical_plan*)(lo_out_p->sub_query->logical_plan))->output_operator;
+				for(cy_uint i = 0; i < get_attrs_count_in_logical_tuple_def(lo_sub_query_out_p->output_def); i++)
+					push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &(get_attr_def_by_position_from_logical_tuple_def(lo_sub_query_out_p->output_def, i)->name));
+			}
+
 			break;
 		}
 		case FUNCTION_CALL :
@@ -2161,6 +2205,12 @@ static void delete_logical_operator(logical_operator* lo_p)
 {
 	switch(lo_p->type)
 	{
+		case SUB_QUERY_SCAN_LOGI_OP :
+		{
+			if(lo_p->sub_query != NULL)
+				lo_p->sub_query->logical_plan = NULL;
+			break;
+		}
 		case SELECTION_LOGI_OP :
 		{
 			if(lo_p->selection_expr != NULL)
@@ -2275,6 +2325,20 @@ static void print_sql_expression_inline(const sql_expression* expr)
 	deinit_dstring(&s);
 }
 
+static void print_sql_dql_inline(const sql_dql* dql)
+{
+	if(dql == NULL)
+	{
+		printf("<none>");
+		return;
+	}
+	dstring s;
+	init_empty_dstring(&s, 0);
+	snprint_dql(&s, dql);
+	printf(printf_dstring_format, printf_dstring_params(&s));
+	deinit_dstring(&s);
+}
+
 static void print_logical_operator(const logical_operator* lo_p, int tabs)
 {
 	if(lo_p == NULL)
@@ -2312,6 +2376,14 @@ static void print_logical_operator(const logical_operator* lo_p, int tabs)
 	// operator-specific expression(s) / info
 	switch(lo_p->type)
 	{
+		case SUB_QUERY_SCAN_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("sub_query: ");
+			print_sql_dql_inline(lo_p->sub_query);
+			printf("\n");
+			break;
+		}
 		case SELECTION_LOGI_OP :
 		{
 			print_tabs(tabs + 1);
