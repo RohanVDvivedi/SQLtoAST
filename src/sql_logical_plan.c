@@ -1417,10 +1417,17 @@ static logical_operator* process_logical_planning_for_relation_input(const relat
 			logical_plan* found_cte = find_cte_by_cte_name_from_current_plan(lp_p, &(ri_p->relation_name));
 			if(found_cte != NULL)
 			{
-				dstring interim_cte_scan_name;
-				get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_cte_scan_name, "cte_sc", interim_var_counter);
-				lo_out_p = get_new_logical_operator(CTE_SCAN_LOGI_OP, get_new_logical_tuple_def(&interim_cte_scan_name, 10), lp_p);
-				deinit_dstring(&interim_cte_scan_name);
+				// a CTE referenced from within its own body is still being planned (its output operator is not
+				// set yet) : this is a recursive reference, which is not supported yet. reject before allocating.
+				if(found_cte->output_operator == NULL)
+				{
+					(*error) = LOGICAL_PLAN_CTE_RECURSIVE_REFERENCE;
+					return NULL;
+				}
+
+				// name the scan by the CTE's own name (like a table scan is named by its table), so that an
+				// unaliased reference (FROM c) resolves c.x ; an explicit alias, if present, renames it below
+				lo_out_p = get_new_logical_operator(CTE_SCAN_LOGI_OP, get_new_logical_tuple_def(&(ri_p->relation_name), 10), lp_p);
 
 				lo_out_p->cte = found_cte;
 
