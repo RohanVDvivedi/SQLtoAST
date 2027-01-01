@@ -17,7 +17,7 @@ typedef struct sql_dml sql_dml;
 typedef struct sql_cte sql_cte;
 struct sql_cte
 {
-	dstring cte_name;
+	dstring cte_name; // expected to remain the first attribute in this struct, easy to find it by key as name
 
 	arraylist cte_column_names;
 

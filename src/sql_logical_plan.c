@@ -1142,7 +1142,7 @@ static void fix_ordering_for_logical_plan(logical_plan* lp_p)
 
 static logical_plan* find_cte_by_cte_name_from_current_plan(logical_plan* curr_lp_p, const dstring* cte_name)
 {
-	logical_plan* cte_found = find_equals_in_hashmap(&(curr_lp_p->cte_queries), cte_name);
+	logical_plan* cte_found = (logical_plan*) find_equals_in_hashmap(&(curr_lp_p->cte_queries), &cte_name); // hinges on the fact that name is first attribute in cte struct
 	if(cte_found != NULL)
 		return cte_found;
 
@@ -1257,6 +1257,41 @@ static void plan_sub_queries_of_expression(const sql_expression* expr, logical_o
 	}
 
 	deinitialize_arraylist(&sub_queries);
+}
+
+static void plan_cte(sql_cte* cte, logical_plan* parent_lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
+{
+	switch(cte->cte_type)
+	{
+		case CTE_DQL :
+		{
+			logical_plan* lp_p = get_new_default_logical_plan();
+
+			lp_p->cte_ref = cte;
+
+			// process CTEs first
+			lp_p->cte_stack = parent_lp_p; // sub query is allowed to use parent query's CTEs
+
+			lp_p->parent_operator = NULL;
+
+			lp_p->output_operator = process_logical_planning_for_dql(cte->dql_query, lp_p, sqi, interim_var_counter, error); // uses the interim_var_counter form the parent query
+			if((*error) != LOGICAL_PLAN_SUCCESS)
+				return;
+			fix_ordering_for_logical_plan(lp_p);
+
+			plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
+			if((*error) != LOGICAL_PLAN_SUCCESS)
+				return;
+
+			cte->dql_query->logical_plan = lp_p;
+			break;
+		}
+		case CTE_DML :
+		{
+			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+			break;
+		}
+	}
 }
 
 static void plan_sub_query(sql_dql* sub_query, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
@@ -2118,15 +2153,15 @@ static int compare_logical_plan_by_cte_name(const void* lp1_vp, const void* lp2_
 {
 	const logical_plan* lp1_p = lp1_vp;
 	const logical_plan* lp2_p = lp2_vp;
-	return compare_dstring(&(lp1_p->cte_name), &(lp2_p->cte_name));
+	return compare_dstring(&(lp1_p->cte_ref->cte_name), &(lp2_p->cte_ref->cte_name));
 }
 
 static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
 {
 	const logical_plan* lp_p = lp_vp;
 	cy_uint hash_value = 0;
-	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_name));
-	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_name)); i++)
+	const unsigned char* bytes = (unsigned char*) get_byte_array_dstring(&(lp_p->cte_ref->cte_name));
+	for(cy_uint i = 0; i < get_char_count_dstring(&(lp_p->cte_ref->cte_name)); i++)
 		hash_value = (3 * hash_value + i + 5) + (((cy_uint)(bytes[i])) * 7);
 	return hash_value;
 }
@@ -2134,7 +2169,7 @@ static cy_uint hash_logical_plan_by_cte_name(const void* lp_vp)
 static logical_plan* get_new_default_logical_plan()
 {
 	logical_plan* lp_p = malloc(sizeof(logical_plan));
-	init_empty_dstring(&(lp_p->cte_name), 0);
+	lp_p->cte_ref = NULL;
 	initialize_hashmap(&(lp_p->cte_queries), ELEMENTS_AS_LINKEDLIST_INSERT_AT_HEAD, 5, &simple_hasher(hash_logical_plan_by_cte_name), &simple_comparator(compare_logical_plan_by_cte_name), offsetof(logical_plan, embed_node_by_cte_name));
 	lp_p->cte_stack = NULL;
 	lp_p->parent_operator = NULL;
@@ -2306,8 +2341,6 @@ static void delete_logical_operator(logical_operator* lo_p)
 
 void delete_logical_plan(logical_plan* lp_p)
 {
-	deinit_dstring(&(lp_p->cte_name));
-
 	remove_all_from_hashmap(&(lp_p->cte_queries), &(notifier_interface){NULL, notify_delete_logical_plan});
 	deinitialize_hashmap(&(lp_p->cte_queries));
 
@@ -2481,8 +2514,8 @@ static void print_logical_plan_recursive(const logical_plan* lp_p, int tabs)
 		return;
 
 	print_tabs(tabs);
-	if(!is_empty_dstring(&(lp_p->cte_name)))
-		printf("PLAN (CTE " printf_dstring_format ") @ %p\n", printf_dstring_params(&(lp_p->cte_name)), lp_p);
+	if(lp_p->cte_ref != NULL)
+		printf("PLAN (CTE " printf_dstring_format ") @ %p\n", printf_dstring_params(&(lp_p->cte_ref->cte_name)), lp_p);
 	else
 		printf("PLAN %p\n", lp_p);
 

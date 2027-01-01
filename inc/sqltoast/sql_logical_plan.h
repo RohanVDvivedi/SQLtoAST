@@ -125,7 +125,7 @@ struct logical_operator
 typedef struct logical_plan logical_plan;
 struct logical_plan
 {
-	dstring cte_name; // valid only if it is a CTE, for main query or sub_query this is absent and set to empty string
+	sql_cte* cte_ref; // valid only if it is a CTE, for main query or sub_query this is absent, it must be first attribute and it's first attribute must be the name dstring
 
 	hashmap cte_queries; // accessible CTEs defined at this level, this is a hashmap of cte_name -> logical_plan, may contain duplicates
 	logical_plan* cte_stack; // chase this pointer, if the cte_queries does not resolve a cte
