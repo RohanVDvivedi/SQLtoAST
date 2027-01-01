@@ -1031,6 +1031,11 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 			lo_p->sub_query = NULL;
 			break;
 		}
+		case CTE_SCAN_LOGI_OP :
+		{
+			lo_p->cte = NULL;
+			break;
+		}
 		case SELECTION_LOGI_OP :
 		{
 			lo_p->selection_expr = NULL;
