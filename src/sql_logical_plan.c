@@ -34,7 +34,7 @@ static logical_plan* get_new_default_logical_plan();
 
 char const * const logical_operator_names[] = {
 	[TABLE_SCAN_LOGI_OP]     = "TABLE_SCAN",
-	[SUB_QUERY_SCAN_LOGI_OP] = "SUB_QUERY_SCAN_LOGI_OP",
+	[SUB_QUERY_SCAN_LOGI_OP] = "SUB_QUERY_SCAN",
 	[CTE_SCAN_LOGI_OP]       = "CTE_SCAN",
 	[SELECTION_LOGI_OP]      = "SELECTION",
 	[PROJECTION_LOGI_OP]     = "PROJECTION",
