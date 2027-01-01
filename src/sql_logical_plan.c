@@ -1146,7 +1146,10 @@ static logical_plan* find_cte_by_cte_name_from_current_plan(logical_plan* curr_l
 	if(cte_found != NULL)
 		return cte_found;
 
-	return find_cte_by_cte_name_from_current_plan(curr_lp_p->cte_stack, cte_name);
+	if(curr_lp_p->cte_stack != NULL)
+		return find_cte_by_cte_name_from_current_plan(curr_lp_p->cte_stack, cte_name);
+
+	return NULL;
 }
 
 static logical_operator_type logical_op_type_for_join(join_type jt)
@@ -1266,11 +1269,17 @@ static void plan_cte(sql_cte* cte, logical_plan* parent_lp_p, const schema_query
 		case CTE_DQL :
 		{
 			logical_plan* lp_p = get_new_default_logical_plan();
-
 			lp_p->cte_ref = cte;
+			insert_in_hashmap(&(parent_lp_p->cte_queries), lp_p);
 
 			// process CTEs first
 			lp_p->cte_stack = parent_lp_p; // sub query is allowed to use parent query's CTEs
+			for(cy_uint i = 0; i < get_element_count_arraylist(&(cte->dql_query->with_ctes)); i++)
+			{
+				plan_cte((sql_cte*) get_from_front_of_arraylist(&(cte->dql_query->with_ctes), i), lp_p, sqi, interim_var_counter, error);
+				if((*error) != LOGICAL_PLAN_SUCCESS)
+					return;
+			}
 
 			lp_p->parent_operator = NULL;
 
@@ -1306,6 +1315,12 @@ static void plan_sub_query(sql_dql* sub_query, logical_operator* parent_operator
 
 	// process CTEs first
 	lp_p->cte_stack = parent_operator->parent_plan; // sub query is allowed to use parent query's CTEs
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(sub_query->with_ctes)); i++)
+	{
+		plan_cte((sql_cte*) get_from_front_of_arraylist(&(sub_query->with_ctes), i), lp_p, sqi, interim_var_counter, error);
+		if((*error) != LOGICAL_PLAN_SUCCESS)
+			return;
+	}
 
 	lp_p->parent_operator = parent_operator;
 
@@ -2197,6 +2212,19 @@ logical_plan* get_logical_plan_for_sql(const sql* sql, const schema_query_interf
 			lp_p = get_new_default_logical_plan();
 
 			// start with all the cte-s
+			lp_p->cte_stack = NULL;
+			for(cy_uint i = 0; i < get_element_count_arraylist(&(sql->dql_query->with_ctes)); i++)
+			{
+				plan_cte((sql_cte*) get_from_front_of_arraylist(&(sql->dql_query->with_ctes), i), lp_p, sqi, &interim_var_counter, error);
+				if((*error) != LOGICAL_PLAN_SUCCESS)
+					break;
+			}
+			if((*error) != LOGICAL_PLAN_SUCCESS)
+			{
+				delete_logical_plan(lp_p);
+				lp_p = NULL;
+				break;
+			}
 
 			// then main query, use cte-s by name to reference output_def from it when needed
 			lp_p->output_operator = process_logical_planning_for_dql(sql->dql_query, lp_p, sqi, &interim_var_counter, error);
