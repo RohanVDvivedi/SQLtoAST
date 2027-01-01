@@ -2494,6 +2494,12 @@ static void print_logical_operator(const logical_operator* lo_p, int tabs)
 			printf("\n");
 			break;
 		}
+		case CTE_SCAN_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("cte: %p \n", lo_p->cte);
+			break;
+		}
 		case SELECTION_LOGI_OP :
 		{
 			print_tabs(tabs + 1);
