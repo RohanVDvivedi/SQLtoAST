@@ -48,6 +48,9 @@ int exists_attr_in_logical_tuple_def(const logical_tuple_def* ltd_p, const logic
 logical_attr_def* push_back_new_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, const dstring* name);
 void push_back_all_from_logical_tuple_def(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p, int with_from_specification);
 
+logical_attr_def* push_back_new_attr_in_logical_tuple_def_dup_name_safe(logical_tuple_def* ltd_p, const dstring* name);
+int push_back_all_from_logical_tuple_def_dup_name_safe(logical_tuple_def* ltd_p, const logical_tuple_def* from_ltd_p, int with_from_specification); // this function returns 0, if a duplicate name was encountered and so it completed only partial insert
+
 // moves all latter attributes at one lesser position_index
 int remove_and_delete_attr_in_logical_tuple_def(logical_tuple_def* ltd_p, logical_attr_def* lad_p);
 
