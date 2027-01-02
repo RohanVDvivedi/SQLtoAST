@@ -1,11 +1,8 @@
 PICKED TASKS
 
 * LOGICAL QUERY PLAN
- * lateral join
-  * fails if left join or full outer join
-  * LATERAL_MATCHER -> outputs left join with no on condition
-  * LATERAL_LEFT_JOIN / LATERAL_INNER_JOIN -> has on condition on the single input, fail rest of the joins
  * recursive cte
+ * join support unambiguous naming without explicit relation names
 
 TO BE PICKED TASKS
 
