@@ -1429,10 +1429,22 @@ static void plan_sub_queries_of_logical_plan(logical_plan* lp_p, const schema_qu
 				case FULL_JOIN_LOGI_OP :
 				case SEMI_JOIN_LOGI_OP :
 				case ANTI_JOIN_LOGI_OP :
+				case LATERAL_LEFT_JOIN_LOGI_OP :
+				case LATERAL_INNER_JOIN_LOGI_OP :
 				{
 					plan_sub_queries_of_expression(swp->join_expr, swp, sqi, interim_var_counter, error);
 					if((*error))
 						return ;
+					break;
+				}
+				case LATERAL_MATCHER_LOGI_OP :
+				{
+					if(swp->lateral_sub_query != NULL)
+					{
+						plan_sub_query(swp->lateral_sub_query, swp, sqi, interim_var_counter, error);
+						if((*error))
+							return ;
+					}
 					break;
 				}
 				default :
