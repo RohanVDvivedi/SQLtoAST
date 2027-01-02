@@ -33,26 +33,29 @@ static logical_plan* get_new_default_logical_plan();
 // UTILITIES FOR LOGICAL OPERATOR
 
 char const * const logical_operator_names[] = {
-	[TABLE_SCAN_LOGI_OP]     = "TABLE_SCAN",
-	[SUB_QUERY_SCAN_LOGI_OP] = "SUB_QUERY_SCAN",
-	[CTE_SCAN_LOGI_OP]       = "CTE_SCAN",
-	[SELECTION_LOGI_OP]      = "SELECTION",
-	[PROJECTION_LOGI_OP]     = "PROJECTION",
-	[RENAME_LOGI_OP]         = "RENAME",
-	[AGGREGATION_LOGI_OP]    = "AGGREGATION",
-	[SORT_LOGI_OP]           = "SORT",
-	[DISTINCT_LOGI_OP]       = "DISTINCT",
-	[INNER_JOIN_LOGI_OP]     = "INNER_JOIN",
-	[LEFT_JOIN_LOGI_OP]      = "LEFT_JOIN",
-	[RIGHT_JOIN_LOGI_OP]     = "RIGHT_JOIN",
-	[FULL_JOIN_LOGI_OP]      = "FULL_JOIN",
-	[SEMI_JOIN_LOGI_OP]      = "SEMI_JOIN",
-	[ANTI_JOIN_LOGI_OP]      = "ANTI_JOIN",
-	[UNION_LOGI_OP]          = "UNION",
-	[INTERSECT_LOGI_OP]      = "INTERSECT",
-	[EXCEPT_LOGI_OP]         = "EXCEPT",
-	[OFFSET_LOGI_OP]         = "OFFSET",
-	[LIMIT_LOGI_OP]          = "LIMIT",
+	[TABLE_SCAN_LOGI_OP]         = "TABLE_SCAN",
+	[SUB_QUERY_SCAN_LOGI_OP]     = "SUB_QUERY_SCAN",
+	[CTE_SCAN_LOGI_OP]           = "CTE_SCAN",
+	[SELECTION_LOGI_OP]          = "SELECTION",
+	[PROJECTION_LOGI_OP]         = "PROJECTION",
+	[RENAME_LOGI_OP]             = "RENAME",
+	[AGGREGATION_LOGI_OP]        = "AGGREGATION",
+	[SORT_LOGI_OP]               = "SORT",
+	[DISTINCT_LOGI_OP]           = "DISTINCT",
+	[INNER_JOIN_LOGI_OP]         = "INNER_JOIN",
+	[LEFT_JOIN_LOGI_OP]          = "LEFT_JOIN",
+	[RIGHT_JOIN_LOGI_OP]         = "RIGHT_JOIN",
+	[FULL_JOIN_LOGI_OP]          = "FULL_JOIN",
+	[SEMI_JOIN_LOGI_OP]          = "SEMI_JOIN",
+	[ANTI_JOIN_LOGI_OP]          = "ANTI_JOIN",
+	[LATERAL_MATCHER_LOGI_OP]    = "LATERAL_MATCHER",
+	[LATERAL_LEFT_JOIN_LOGI_OP]  = "LATERAL_LEFT_JOIN",
+	[LATERAL_INNER_JOIN_LOGI_OP] = "LATERAL_INNER_JOIN",
+	[UNION_LOGI_OP]              = "UNION",
+	[INTERSECT_LOGI_OP]          = "INTERSECT",
+	[EXCEPT_LOGI_OP]             = "EXCEPT",
+	[OFFSET_LOGI_OP]             = "OFFSET",
+	[LIMIT_LOGI_OP]              = "LIMIT",
 };
 
 // access operator->right_input_operator and it's operator->right_input_operator->output_def only if this call succeeds on operator->type
@@ -632,7 +635,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 {
 	switch(lo_p->type)
 	{
-		// case -1
+		// case 0
 		// is pass through but does not allow adding any attributes to this operator
 		case DISTINCT_LOGI_OP :
 		{
@@ -680,7 +683,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			return cloned;
 		}
 
-		// case 0
+		// case 1
 		// acts like source, but you first resolve variables here at this level
 		// and then propogates it upwards
 		case RENAME_LOGI_OP :
@@ -758,7 +761,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			return cloned_expr;
 		}
 
-		// case 1
+		// case 2
 		// pass through cases make a new variable name if resolved and lets it flow through by inserting it as new name in the output on success from its parents
 		case SELECTION_LOGI_OP :
 		case OFFSET_LOGI_OP :
@@ -806,18 +809,22 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			return cloned;
 		}
 
-		// case 2
+		// case 3
 		case TABLE_SCAN_LOGI_OP :
 		case SUB_QUERY_SCAN_LOGI_OP :
 		case CTE_SCAN_LOGI_OP :
-		// case 3
+		// case 4
 		case INNER_JOIN_LOGI_OP :
 		case LEFT_JOIN_LOGI_OP :
 		case RIGHT_JOIN_LOGI_OP :
 		case FULL_JOIN_LOGI_OP :
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
-		// case 4
+		// case 5
+		case LATERAL_MATCHER_LOGI_OP :
+		case LATERAL_LEFT_JOIN_LOGI_OP :
+		case LATERAL_INNER_JOIN_LOGI_OP :
+		// case 6
 		case UNION_LOGI_OP :
 		case INTERSECT_LOGI_OP :
 		case EXCEPT_LOGI_OP : // for set operators you can not extend it, and there is also no scope of looking variables up before it's execution, hence they act like source operators
@@ -857,7 +864,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			return cloned_expr1;
 		}
 
-		// case 5
+		// case 7
 		case PROJECTION_LOGI_OP :
 		{
 			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, interim_var_counter, error);
@@ -901,7 +908,7 @@ static sql_expression* split_insert_expression_for_consumer_operator(const sql_e
 			return resolved_expr;
 		}
 
-		// case 6
+		// case 8
 		case AGGREGATION_LOGI_OP :
 		{
 			sql_expression* cloned_expr = split_insert_expression_for_consumer_operator(input_expr, lo_p->input_operator, sqi, interim_var_counter, error);
@@ -1064,6 +1071,17 @@ static logical_operator* get_new_logical_operator(logical_operator_type type, lo
 		case FULL_JOIN_LOGI_OP :
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
+		{
+			lo_p->join_expr = NULL;
+			break;
+		}
+		case LATERAL_MATCHER_LOGI_OP :
+		{
+			lo_p->lateral_sub_query = NULL;
+			break;
+		}
+		case LATERAL_LEFT_JOIN_LOGI_OP :
+		case LATERAL_INNER_JOIN_LOGI_OP :
 		{
 			lo_p->join_expr = NULL;
 			break;
@@ -1528,6 +1546,67 @@ static logical_operator* process_logical_planning_for_relation_input(const relat
 	return lo_out_p;
 }
 
+// identical in spirit to process_logical_planning_for_relation_input, but instead of a plain source scan it
+// builds a LATERAL_MATCHER_LOGI_OP that scans the given correlated sub query once per row of input_op.
+static logical_operator* process_logical_planning_for_lateral_relation_input(const relation_input* ri_p, logical_operator* input_op, int tag_input_operator, logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
+{
+	if(ri_p->type != SUB_QUERY)
+	{
+		(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+		return NULL;
+	}
+
+	dstring interim_lateral_matcher_name;
+	get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_lateral_matcher_name, "lat_m", interim_var_counter);
+	logical_operator* lo_out_p = get_new_logical_operator(LATERAL_MATCHER_LOGI_OP, get_new_logical_tuple_def(&interim_lateral_matcher_name, 10), lp_p);
+	deinit_dstring(&interim_lateral_matcher_name);
+
+	lo_out_p->input_operator = input_op;
+
+	// plan the correlated sub query with this matcher as its parent operator
+	plan_sub_query(ri_p->sub_query, lo_out_p, sqi, interim_var_counter, error);
+	if((*error) != LOGICAL_PLAN_SUCCESS)
+		return NULL;
+
+	lo_out_p->lateral_sub_query = ri_p->sub_query;
+
+	// output_def = input attrs ++ lateral sub query's output attrs
+	// input part : qualified only when input_op is a raw source (first relation in the from clause), exactly
+	// like a regular join qualifies its left input on the first join
+	push_back_all_from_logical_tuple_def(lo_out_p->output_def, input_op->output_def, tag_input_operator);
+
+	// sub query part : behaves like a derived table's rename -> an explicit alias (with optional column list)
+	// qualifies the sub query's columns, otherwise the sub query's own output column names are used as-is
+	{
+		logical_operator* lo_sub_query_out_p = ((logical_plan*)(ri_p->sub_query->logical_plan))->output_operator;
+		cy_uint sub_attr_count = get_attrs_count_in_logical_tuple_def(lo_sub_query_out_p->output_def);
+
+		if(!is_empty_arraylist(&(ri_p->columns_as)) && get_element_count_arraylist(&(ri_p->columns_as)) != sub_attr_count)
+		{
+			(*error) = LOGICAL_PLAN_UNIDENTIFIED_COLUMN;
+			return NULL;
+		}
+
+		for(cy_uint i = 0; i < sub_attr_count; i++)
+		{
+			const dstring* col_name = is_empty_arraylist(&(ri_p->columns_as)) ? &(get_attr_def_by_position_from_logical_tuple_def(lo_sub_query_out_p->output_def, i)->name) : get_from_front_of_arraylist(&(ri_p->columns_as), i);
+			if(!is_empty_dstring(&(ri_p->as)))
+			{
+				dstring specific_attr_name;
+				init_empty_dstring(&specific_attr_name, 0);
+				if(!snprintf_dstring(&specific_attr_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(ri_p->as)), printf_dstring_params(col_name)))
+					exit(-1);
+				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &specific_attr_name);
+				deinit_dstring(&specific_attr_name);
+			}
+			else
+				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, col_name);
+		}
+	}
+
+	return lo_out_p;
+}
+
 // lqp_pp is NULL if one does not exist yet, parent_operator is only needed for sub-queries
 // returns as output for the last output operator for this partial query plan, and it should exist in the lp_pp if that is returned non-NULL
 static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, logical_plan* lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
@@ -1616,6 +1695,67 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 					const join_with* jw = get_from_front_of_arraylist(&(dql->select_query.joins_with), i);
 
 					logical_operator* left_input_op = scanned_input;
+
+					if(jw->is_lateral)
+					{
+						// right and full outer lateral joins are not supported as lateral joins
+						if(jw->type == RIGHT_JOIN || jw->type == FULL_JOIN)
+						{
+							(*error) = LOGICAL_PLAN_UNSUPPORTED_LATERAL_JOIN;
+							return NULL;
+						}
+
+						// only a sub query can truly correlate to the left input ; a direct relation name cannot,
+						// so it degenerates into a simple join of one of the 4 types (the regular path below)
+						if(jw->input.type == SUB_QUERY)
+						{
+							// plan the correlated sub query inside a lateral matcher fed by the left input
+							logical_operator* lateral_match = process_logical_planning_for_lateral_relation_input(&(jw->input), left_input_op, (i == 0), lp_p, sqi, interim_var_counter, error);
+							if(*error)
+								return NULL;
+
+							// bolt a lateral left/inner join over the matcher : it always takes the matcher as its
+							// input and outputs exactly the matcher's output (cross join lateral -> inner, no ON)
+							dstring interim_lateral_join_op_name;
+							get_unique_interim_variable_or_tuple_name_for_logical_query_plan(&interim_lateral_join_op_name, "ljoin", interim_var_counter);
+							logical_operator* lateral_join_op = get_new_logical_operator((jw->type == LEFT_JOIN) ? LATERAL_LEFT_JOIN_LOGI_OP : LATERAL_INNER_JOIN_LOGI_OP, get_new_logical_tuple_def(&interim_lateral_join_op_name, 10), lp_p);
+							deinit_dstring(&interim_lateral_join_op_name);
+							lateral_join_op->input_operator = lateral_match;
+							push_back_all_from_logical_tuple_def(lateral_join_op->output_def, lateral_match->output_def, 0);
+
+							switch(jw->condition_type)
+							{
+								case NO_JOIN_CONDITION :
+								{
+									lateral_join_op->join_expr = NULL;
+									break;
+								}
+								case ON_EXPR_JOIN_CONDITION :
+								{
+									// the matcher's output already carries both the left input's attrs and the sub
+									// query's attrs, so resolve the ON expression against that single input (the same
+									// split-insert the regular joins use), then run the usual accessibility check
+									lateral_join_op->join_expr = split_insert_expression_for_consumer_operator(jw->on_expr, lateral_join_op->input_operator, sqi, interim_var_counter, error);
+									if((*error))
+										return NULL;
+									if(!has_no_1_level_aggregates_and_has_only_accessible_variables(lateral_join_op->join_expr, lateral_join_op, sqi, error))
+										return NULL;
+									break;
+								}
+								case USING_JOIN_CONDITION :
+								case NATURAL_JOIN_CONDITION :
+								{
+									(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
+									return NULL;
+								}
+							}
+
+							scanned_input = lateral_join_op;
+							lo_out_p = lateral_join_op;
+							continue;
+						}
+						// else : direct relation name -> fall through to the regular simple join below
+					}
 
 					logical_operator* right_input_op = process_logical_planning_for_relation_input(&(jw->input), lp_p, sqi, interim_var_counter, error);
 					if(*error)
@@ -2393,6 +2533,22 @@ static void delete_logical_operator(logical_operator* lo_p)
 			}
 			break;
 		}
+		case LATERAL_MATCHER_LOGI_OP :
+		{
+			if(lo_p->lateral_sub_query != NULL)
+				lo_p->lateral_sub_query->logical_plan = NULL;
+			break;
+		}
+		case LATERAL_LEFT_JOIN_LOGI_OP :
+		case LATERAL_INNER_JOIN_LOGI_OP :
+		{
+			if(lo_p->join_expr != NULL)
+			{
+				null_sub_query_plan_refs_in_expr(lo_p->join_expr);
+				delete_clone_sql_expr(lo_p->join_expr);
+			}
+			break;
+		}
 		case OFFSET_LOGI_OP :
 		case LIMIT_LOGI_OP :
 		{
@@ -2533,6 +2689,23 @@ static void print_logical_operator(const logical_operator* lo_p, int tabs)
 		case FULL_JOIN_LOGI_OP :
 		case SEMI_JOIN_LOGI_OP :
 		case ANTI_JOIN_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("on: ");
+			print_sql_expression_inline(lo_p->join_expr);
+			printf("\n");
+			break;
+		}
+		case LATERAL_MATCHER_LOGI_OP :
+		{
+			print_tabs(tabs + 1);
+			printf("lateral_sub_query: ");
+			print_sql_dql_inline(lo_p->lateral_sub_query);
+			printf("\n");
+			break;
+		}
+		case LATERAL_LEFT_JOIN_LOGI_OP :
+		case LATERAL_INNER_JOIN_LOGI_OP :
 		{
 			print_tabs(tabs + 1);
 			printf("on: ");

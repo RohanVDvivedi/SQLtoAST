@@ -59,6 +59,12 @@ enum logical_operator_type
 	SEMI_JOIN_LOGI_OP,            // logical_tuple_def same as left input, values in it becomes NULL
 	ANTI_JOIN_LOGI_OP,
 
+	// all 3 use only the input_operator (never left_input_operator / right_input_operator)
+	LATERAL_MATCHER_LOGI_OP,      // input_operator is the correlation source, lateral_sub_query is the per-input-row correlated sub query (borrowed, not owned); logical_tuple_def same as input_operator's output concatenated with lateral_sub_query's output, values in it becomes NULL
+	LATERAL_LEFT_JOIN_LOGI_OP,    // input_operator is always a LATERAL_MATCHER_LOGI_OP, join_expr (owned) is the ON condition if present; logical_tuple_def same as input_operator's output, values in it becomes NULL
+	LATERAL_INNER_JOIN_LOGI_OP,   // same as LATERAL_LEFT_JOIN_LOGI_OP above
+	// LATERAL_MATCHER will always be the input_operator for the LATERAL_LEFT/INNER_JOIN_LOGI_OP
+
 	// set operations
 	UNION_LOGI_OP,                // logical_tuple_def same as table, values in it becomes NULL
 	INTERSECT_LOGI_OP,            // logical_tuple_def same as table, values in it becomes NULL
@@ -98,12 +104,13 @@ struct logical_operator
 	union
 	{
 		sql_dql* sub_query;                         // type = SUB_QUERY_SCAN_LOGI_OP, look at it's logical_plan to find the sub_query to be scanned
+		sql_dql* lateral_sub_query;                 // type = LATERAL_MATCHER_LOGI_OP, the correlated sub query scanned once per input_operator row, look at it's logical_plan to find its plan
 		logical_plan* cte;                          // type = CTE_SCAN_LOGI_OP, look at it's logical_plan to find the cte to be scanned
 		sql_expression* selection_expr;				// type = SELECTION_LOGI_OP -> has variables pointing to attributes in input_operator's output_def
 		hashmap projection_exprs;					// type = PROJECTION_LOGI_OP -> has expressions whose variables pointing to attributes in input_operator's output_def
 		aggregation_info agg_info;					// type = AGGREGATION_LOGI_OP
 		arraylist sort_key_attrs;					// type = SORT_LOGI_OP -> keys are not necessarily the first keys_count number of attributes in the output, so the arraylist of those keys pointers in the output_def are placed here, sort_key_attrs[i]->value == NULL then ASC else DESC
-		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def
+		sql_expression* join_expr;					// type = INNER_JOIN_LOGI_OP LEFT_JOIN_LOGI_OP RIGHT_JOIN_LOGI_OP FULL_JOIN_LOGI_OP SEMI_JOIN_LOGI_OP ANTI_JOIN_LOGI_OP -> has variables pointing to attributes in both of the input_operator's output_def; also type = LATERAL_LEFT_JOIN_LOGI_OP LATERAL_INNER_JOIN_LOGI_OP (OWNED by these 2) -> has variables pointing to attributes in the input_operator's (the lateral matcher's) output_def
 		unsigned int set_op_is_all:1;				// type = UNION_LOGI_OP INTERSECT_LOGI_OP EXCEPT_LOGI_OP
 		sql_expression* count_expr;					// type = OFFSET_LOGI_OP LIMIT_LOGI_OP -> has variables pointing to output_def of parent_operator
 	};
@@ -156,6 +163,7 @@ enum logical_plan_error
 	LOGICAL_PLAN_AGGREATION_DEPTH_TOO_HIGH = -7,
 	LOGICAL_PLAN_CTE_RECURSIVE_REFERENCE = -8,
 	LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH = -9,
+	LOGICAL_PLAN_UNSUPPORTED_LATERAL_JOIN = -10,
 };
 
 // sql must be DQL or DML, else you surely get LOGICAL_PLAN_UNSUPPORTED_QUERY
