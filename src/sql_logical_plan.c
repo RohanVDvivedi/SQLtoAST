@@ -1583,9 +1583,11 @@ static logical_operator* process_logical_planning_for_lateral_relation_input(con
 	lo_out_p->lateral_sub_query = ri_p->sub_query;
 
 	// output_def = input attrs ++ lateral sub query's output attrs
-	// input part : qualified only when input_op is a raw source (first relation in the from clause), exactly
-	// like a regular join qualifies its left input on the first join
-	push_back_all_from_logical_tuple_def(lo_out_p->output_def, input_op->output_def, tag_input_operator);
+	if(!push_back_all_from_logical_tuple_def_dup_name_safe(lo_out_p->output_def, input_op->output_def, tag_input_operator))
+	{
+		(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+		return NULL;
+	}
 
 	// sub query part : behaves like a derived table's rename -> an explicit alias (with optional column list)
 	// qualifies the sub query's columns, otherwise the sub query's own output column names are used as-is
@@ -1608,11 +1610,19 @@ static logical_operator* process_logical_planning_for_lateral_relation_input(con
 				init_empty_dstring(&specific_attr_name, 0);
 				if(!snprintf_dstring(&specific_attr_name, printf_dstring_format"."printf_dstring_format, printf_dstring_params(&(ri_p->as)), printf_dstring_params(col_name)))
 					exit(-1);
-				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, &specific_attr_name);
+				logical_attr_def* pushed = push_back_new_attr_in_logical_tuple_def_dup_name_safe(lo_out_p->output_def, &specific_attr_name);
 				deinit_dstring(&specific_attr_name);
+				if(pushed == NULL)
+				{
+					(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+					return NULL;
+				}
 			}
-			else
-				push_back_new_attr_in_logical_tuple_def(lo_out_p->output_def, col_name);
+			else if(push_back_new_attr_in_logical_tuple_def_dup_name_safe(lo_out_p->output_def, col_name) == NULL)
+			{
+				(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+				return NULL;
+			}
 		}
 	}
 
@@ -1733,7 +1743,11 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 							logical_operator* lateral_join_op = get_new_logical_operator((jw->type == LEFT_JOIN) ? LATERAL_LEFT_JOIN_LOGI_OP : LATERAL_INNER_JOIN_LOGI_OP, get_new_logical_tuple_def(&interim_lateral_join_op_name, 10), lp_p);
 							deinit_dstring(&interim_lateral_join_op_name);
 							lateral_join_op->input_operator = lateral_match;
-							push_back_all_from_logical_tuple_def(lateral_join_op->output_def, lateral_match->output_def, 0);
+							if(!push_back_all_from_logical_tuple_def_dup_name_safe(lateral_join_op->output_def, lateral_match->output_def, 0))
+							{
+								(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+								return NULL;
+							}
 
 							switch(jw->condition_type)
 							{
@@ -1779,8 +1793,16 @@ static logical_operator* process_logical_planning_for_dql(const sql_dql* dql, lo
 					deinit_dstring(&interim_join_op_name);
 					join_op->left_input_operator = left_input_op;
 					join_op->right_input_operator = right_input_op;
-					push_back_all_from_logical_tuple_def(join_op->output_def, left_input_op->output_def, (i == 0)); // left needs tagging only on first join
-					push_back_all_from_logical_tuple_def(join_op->output_def, right_input_op->output_def, 1);
+					if(!push_back_all_from_logical_tuple_def_dup_name_safe(join_op->output_def, left_input_op->output_def, (i == 0))) // left needs tagging only on first join
+					{
+						(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+						return NULL;
+					}
+					if(!push_back_all_from_logical_tuple_def_dup_name_safe(join_op->output_def, right_input_op->output_def, 1))
+					{
+						(*error) = LOGICAL_PLAN_DUPLICATE_ATTRIBUTE_NAME;
+						return NULL;
+					}
 
 					switch(jw->condition_type)
 					{
