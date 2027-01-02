@@ -52,6 +52,26 @@ logical_attr_def* get_attr_def_by_name_from_logical_tuple_def(const logical_tupl
 	return (logical_attr_def*) find_equals_in_hashmap(&(ltd_p->attr_defs_by_name), &((const logical_attr_def){.name = get_dstring_pointing_to_dstring(name)}));
 }
 
+static inline cy_uint get_dots_count_in_identifier(const dstring* identifier, cy_uint* latest_dot_index)
+{
+	cy_uint dots_count = 0;
+
+	cy_uint identifier_length = get_char_count_dstring(identifier);
+	const char* identifier_bytes = get_byte_array_dstring(identifier);
+
+	for(cy_uint i = 0; i < identifier_length; i++)
+	{
+		if(identifier_bytes[i] == '.')
+		{
+			dots_count++;
+			if(latest_dot_index != NULL)
+				(*latest_dot_index) = i;
+		}
+	}
+
+	return dots_count;
+}
+
 logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logical_tuple_def* ltd_p, const dstring* identifier)
 {
 	logical_attr_def* result = NULL;
@@ -74,6 +94,35 @@ logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logica
 			if(result != NULL)
 				return result;
 		}
+	}
+
+	// after a join (or lateral matcher) the attributes are baked as "<qualifier>.<column>" hindle this case here.
+	if(get_dots_count_in_identifier(identifier, NULL) == 0)
+	{
+		logical_attr_def* unique_match = NULL;
+		cy_uint match_count = 0;
+		cy_uint attr_count = get_attrs_count_in_logical_tuple_def(ltd_p);
+		for(cy_uint i = 0; i < attr_count; i++)
+		{
+			logical_attr_def* lad_p = get_attr_def_by_position_from_logical_tuple_def(ltd_p, i);
+
+			cy_uint dot_index = 0;
+			if(get_dots_count_in_identifier(identifier, &dot_index) == 1) // force the name to have only 1 dot contained in it
+				continue;
+
+			cy_uint name_length = get_char_count_dstring(&(lad_p->name));
+			const char* name_bytes = get_byte_array_dstring(&(lad_p->name));
+
+			if(compare_dstring(identifier, &get_dstring_pointing_to(name_bytes + dot_index + 1, name_length - dot_index - 1)) == 0)
+			{
+				unique_match = lad_p;
+				match_count++;
+				if(match_count > 1) // ambiguous, stop : resolves to nothing
+					break;
+			}
+		}
+		if(match_count == 1)
+			return unique_match;
 	}
 
 	return NULL;
