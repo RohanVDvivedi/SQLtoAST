@@ -1264,43 +1264,62 @@ static void plan_sub_queries_of_expression(const sql_expression* expr, logical_o
 
 static void plan_cte(sql_cte* cte, logical_plan* parent_lp_p, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
 {
+	logical_plan* lp_p = get_new_default_logical_plan();
+	lp_p->cte_ref = cte;
+	insert_in_hashmap(&(parent_lp_p->cte_queries), lp_p);
+
+	// process CTEs first
+	lp_p->cte_stack = parent_lp_p; // sub query is allowed to use parent query's CTEs
+	for(cy_uint i = 0; i < get_element_count_arraylist(&(cte->dql_query->with_ctes)); i++)
+	{
+		plan_cte((sql_cte*) get_from_front_of_arraylist(&(cte->dql_query->with_ctes), i), lp_p, sqi, interim_var_counter, error);
+		if((*error) != LOGICAL_PLAN_SUCCESS)
+			return;
+	}
+
+	lp_p->parent_operator = NULL; // CTE refers no parent query variables
+
 	switch(cte->cte_type)
 	{
 		case CTE_DQL :
 		{
-			logical_plan* lp_p = get_new_default_logical_plan();
-			lp_p->cte_ref = cte;
-			insert_in_hashmap(&(parent_lp_p->cte_queries), lp_p);
-
-			// process CTEs first
-			lp_p->cte_stack = parent_lp_p; // sub query is allowed to use parent query's CTEs
-			for(cy_uint i = 0; i < get_element_count_arraylist(&(cte->dql_query->with_ctes)); i++)
-			{
-				plan_cte((sql_cte*) get_from_front_of_arraylist(&(cte->dql_query->with_ctes), i), lp_p, sqi, interim_var_counter, error);
-				if((*error) != LOGICAL_PLAN_SUCCESS)
-					return;
-			}
-
-			lp_p->parent_operator = NULL;
-
 			lp_p->output_operator = process_logical_planning_for_dql(cte->dql_query, lp_p, sqi, interim_var_counter, error); // uses the interim_var_counter form the parent query
 			if((*error) != LOGICAL_PLAN_SUCCESS)
 				return;
-			fix_ordering_for_logical_plan(lp_p);
 
-			plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
-			if((*error) != LOGICAL_PLAN_SUCCESS)
-				return;
-
-			cte->dql_query->logical_plan = lp_p;
 			break;
 		}
 		case CTE_DML :
 		{
 			(*error) = LOGICAL_PLAN_UNSUPPORTED_QUERY;
-			break;
+			return;
 		}
 	}
+
+	// append a rename over the CTE body so the CTE exposes the intended column names
+	logical_operator* rename_op = get_new_logical_operator(RENAME_LOGI_OP, get_new_logical_tuple_def(&(cte->cte_name), get_attrs_count_in_logical_tuple_def(lp_p->output_operator->output_def)), lp_p);
+	rename_op->input_operator = lp_p->output_operator;
+	if(is_empty_arraylist(&(cte->cte_column_names)))
+		push_back_all_from_logical_tuple_def(rename_op->output_def, lp_p->output_operator->output_def, 0);
+	else if(get_element_count_arraylist(&(cte->cte_column_names)) == get_attrs_count_in_logical_tuple_def(lp_p->output_operator->output_def))
+	{
+		for(cy_uint i = 0; i < get_element_count_arraylist(&(cte->cte_column_names)); i++)
+			push_back_new_attr_in_logical_tuple_def(rename_op->output_def, get_from_front_of_arraylist(&(cte->cte_column_names), i));
+	}
+	else
+	{
+		(*error) = LOGICAL_PLAN_INTERMEDIATE_ATTRIBUTE_COUNT_MISMATCH;
+		return;
+	}
+	lp_p->output_operator = rename_op;
+
+	fix_ordering_for_logical_plan(lp_p);
+
+	plan_sub_queries_of_logical_plan(lp_p, sqi, interim_var_counter, error);
+	if((*error) != LOGICAL_PLAN_SUCCESS)
+		return;
+
+	cte->dql_query->logical_plan = lp_p;
 }
 
 static void plan_sub_query(sql_dql* sub_query, logical_operator* parent_operator, const schema_query_interface* sqi, uint64_t* interim_var_counter, logical_plan_error* error)
