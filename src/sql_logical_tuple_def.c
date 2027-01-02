@@ -107,7 +107,7 @@ logical_attr_def* get_attr_def_by_identifier_from_logical_tuple_def(const logica
 			logical_attr_def* lad_p = get_attr_def_by_position_from_logical_tuple_def(ltd_p, i);
 
 			cy_uint dot_index = 0;
-			if(get_dots_count_in_identifier(identifier, &dot_index) == 1) // force the name to have only 1 dot contained in it
+			if(get_dots_count_in_identifier(&(lad_p->name), &dot_index) != 1) // force the name to have only 1 dot contained in it
 				continue;
 
 			cy_uint name_length = get_char_count_dstring(&(lad_p->name));
